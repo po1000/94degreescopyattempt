@@ -286,7 +286,7 @@
     let mv = '';
     if (r.lastRank && r.lastRank !== r.rank) mv = r.lastRank > r.rank ? `<span class="mv up">▲${r.lastRank - r.rank}</span>` : `<span class="mv down">▼${r.rank - r.lastRank}</span>`;
     const t = temp !== undefined ? `<span class="tmp" style="background:${tempColor(temp)}">${temp == null ? '—' : temp + '°'}</span>` : '';
-    return `<div class="row${me ? ' me' : ''}" style="animation-delay:${delay}ms"><span class="rk r${r.rank}">${r.rank}</span>${av(r.avatar)}<span class="nm">${esc(r.name)}</span>${t}${mv}${showGain && r.gained ? `<span class="gain">+${r.gained}</span>` : ''}<span>${r.score}</span></div>`;
+    return `<div class="row${me ? ' me' : ''}" style="animation-delay:${delay}ms"><span class="rk r${r.rank}">${ordinal(r.rank)}</span>${av(r.avatar)}<span class="nm">${esc(r.name)}</span>${t}${mv}${showGain && r.gained ? `<span class="gain">+${r.gained}</span>` : ''}<span>${r.score}</span></div>`;
   }
 
   function introBuild(v) {
@@ -306,10 +306,13 @@
     return pins;
   }
 
+  // Gold starts rising at 2.8 s and takes 0.6 s (see .step.p1 in style.css).
+  const PODIUM_DONE_MS = 3500;
   function podiumHtml(v, myId) {
     const top = v.ranking.slice(0, 3);
-    const step = (r, i) => r ? `<div class="step p${i}">${av(r.avatar, 'av podium-av')}<div class="who">${esc(r.name)}</div><div class="sc">${r.score}</div><div class="block">${r.rank}</div></div>` : '<div class="step" style="visibility:hidden"></div>';
-    const rest = v.ranking.slice(3).map((r, i) => rowHtml(r, { me: r.id === myId, showGain: false, delay: 2400 + i * 80 })).join('');
+    // Reveal order: 3rd (bronze), then 2nd (silver), then 1st (gold) — timings match style.css.
+    const step = (r, i) => r ? `<div class="step p${i}">${av(r.avatar, 'av podium-av')}<div class="who">${esc(r.name)}</div><div class="sc">${r.score}</div><div class="block">${ordinal(r.rank)}</div></div>` : '<div class="step" style="visibility:hidden"></div>';
+    const rest = v.ranking.slice(3).map((r, i) => rowHtml(r, { me: r.id === myId, showGain: false, delay: PODIUM_DONE_MS + 600 + i * 80 })).join('');
     return `<div class="podium">${step(top[1], 2)}${step(top[0], 1)}${step(top[2], 3)}</div><div class="board">${rest}</div>`;
   }
 
@@ -322,7 +325,7 @@
       p.style.left = Math.random() * 100 + 'vw';
       p.style.background = colors[i % colors.length];
       p.style.animationDuration = 2.2 + Math.random() * 2.5 + 's';
-      p.style.animationDelay = 1.9 + Math.random() * 1.2 + 's';
+      p.style.animationDelay = PODIUM_DONE_MS / 1000 + Math.random() * 1.2 + 's'; // only after gold lands
       c.appendChild(p);
     }
     $app.appendChild(c);
