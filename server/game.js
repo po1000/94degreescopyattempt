@@ -187,6 +187,7 @@ class Game {
     results.sort((a, b) => b.points - a.points || (b.temp ?? -1) - (a.temp ?? -1));
     this.reveal = {
       answer: q.answer || '',
+      info: q.info || '',
       targetsSvg: q.targets.map(shapeSvg).join(''),
       hot: q.targets.map(shapeCenter),
       results,

@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const { getMapViews } = require('./scenes/maps');
 const D = require('./scenes/diagrams');
 const X = require('./scenes/extra');
+const INFO = require('./info');
 
 /* ------------------------------------------------------------ scene store -- */
 const scenes = new Map(); // id -> { w, h, json }
@@ -173,6 +174,7 @@ function addMapQuestions() {
       fixed(cat, {
         label: regionQuestion(shown, key === 'usa'), sub: content.title, sceneId: v.id,
         targets: [{ type: 'poly', rings }], scale: d, answer: shown[0].toUpperCase() + shown.slice(1),
+        info: (key === 'usa' ? INFO.STATE : INFO.COUNTRY)[name],
       });
     }
     for (const [name, lon, lat] of content.points) {
@@ -181,6 +183,7 @@ function addMapQuestions() {
       fixed(cat, {
         label: placeQuestion(name), sub: content.title, sceneId: v.id,
         targets: [{ type: 'circle', cx: p[0], cy: p[1], r: d * 0.012 }], scale: d, answer: placeAnswer(name),
+        info: INFO.PLACE[name] || INFO.CITY[name],
       });
     }
   }
@@ -477,7 +480,7 @@ function addPuzzleQuestions() {
       make(seed) {
         const c = D.clockScene(seed);
         const id = registerScene('gen-' + crypto.randomBytes(6).toString('hex'), c.scene);
-        return { label: `Which clock shows ${c.time}?`, sub: 'Clocks', sceneId: id, targets: c.targets, scale: diag(c.scene), generated: true, answer: `The clock showing ${c.time}` };
+        return { label: `Which clock shows ${c.time}?`, sub: 'Clocks', sceneId: id, targets: c.targets, scale: diag(c.scene), generated: true, answer: `The clock showing ${c.time}`, info: INFO.clockInfo(c.time) };
       },
     });
   }
@@ -487,7 +490,7 @@ function addPuzzleQuestions() {
       make(seed) {
         const s = D.shapesScene(kind, seed);
         const id = registerScene('gen-' + crypto.randomBytes(6).toString('hex'), s.scene);
-        return { label: 'Find ' + s.label[0].toLowerCase() + s.label.slice(1), sub: 'Odd one out \u00b7 only one is different', sceneId: id, targets: s.targets, scale: diag(s.scene), generated: true, answer: s.label };
+        return { label: 'Find ' + s.label[0].toLowerCase() + s.label.slice(1), sub: 'Odd one out \u00b7 only one is different', sceneId: id, targets: s.targets, scale: diag(s.scene), generated: true, answer: s.label, info: INFO.SHAPE[s.label] };
       },
     });
   }
@@ -532,7 +535,7 @@ function pickQuestions(cats, n) {
     const q = entry.make(crypto.randomInt(2 ** 31));
     const s = scenes.get(q.sceneId);
     const topic = CATEGORIES.find((c) => c.id === entry.cat);
-    out.push({ ...q, cat: entry.cat, topic: topic ? topic.name : '', w: s.w, h: s.h });
+    out.push({ ...q, info: q.info || INFO.LABEL[q.label] || '', cat: entry.cat, topic: topic ? topic.name : '', w: s.w, h: s.h });
   }
   return out;
 }

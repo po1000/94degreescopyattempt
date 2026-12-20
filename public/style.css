@@ -196,3 +196,8 @@ button:disabled { cursor: default; opacity: .45; }
 .banner .answer { font-size: clamp(16px, 4.2vw, 22px); color: var(--ink); margin-bottom: 4px; }
 .banner .answer b { color: var(--pink-deep); }
 .banner.answer-only .answer { margin: 0; }
+
+/* ------------------------------------------------- did-you-know facts -- */
+.info { margin: 8px 12px 0; background: #fff8e1; border-radius: 14px; padding: 10px 14px; display: flex; gap: 10px; align-items: flex-start; box-shadow: 0 4px 0 rgba(43,34,51,.12); animation: slidein .4s both .3s; }
+.info span { font-size: 22px; line-height: 1.2; }
+.info p { margin: 0; font-weight: 700; font-size: clamp(14px, 3.6vw, 18px); line-height: 1.35; text-align: left; }

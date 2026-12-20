@@ -278,6 +278,8 @@
   const subLine = (q) => [q.topic, q.sub].filter(Boolean).join(' \u00b7 ');
   const qpill = (v) => `<div class="qpill"><div class="num">${v.qIndex + 1}/${v.total}</div><div class="label">${esc(v.question.label)}<small>${esc(subLine(v.question))}</small></div></div>`;
   const answerHtml = (v) => (v.reveal && v.reveal.answer ? `<div class="answer">Answer: <b>${esc(v.reveal.answer)}</b></div>` : '');
+  // Short "did you know" fact about the answer, shown once the round is over.
+  const infoHtml = (v) => (v.reveal && v.reveal.info ? `<div class="info"><span>💡</span><p>${esc(v.reveal.info)}</p></div>` : '');
   const timerHtml = '<div class="timerbar"><div></div></div>';
 
   function rowHtml(r, { me, showGain = true, delay = 0, temp } = {}) {
@@ -381,7 +383,7 @@
           ? `<span class="pts">+${mine.points}</span> &nbsp;Your best pin: <b style="color:${tempColor(mine.temp)}">${mine.temp}°</b>`
           : 'No pin dropped this time · <span class="pts">+0</span>';
         setScreen(`<div class="topbar"><span class="chip"><span class="coin"></span>${me.score ?? 0}</span><span class="spacer"></span><span class="chip">${me.rank ? ordinal(me.rank) + ' place' : ''}</span></div>
-          ${qpill(v)}<div class="banner">${answerHtml(v)}${banner}</div><div id="stage"></div><div class="footer"><div class="status">Here's the hot spot! Leaderboard next…</div></div>`);
+          ${qpill(v)}<div class="banner">${answerHtml(v)}${banner}</div>${infoHtml(v)}<div id="stage"></div><div class="footer"><div class="status">Here's the hot spot! Leaderboard next…</div></div>`);
         ui.stage = new Stage(document.getElementById('stage'), v.question);
         ui.stage.showAnswer(v.reveal.targetsSvg, v.reveal.hot);
         ui.stage.setPins(revealPins(v, me.id));
@@ -524,7 +526,7 @@
     reveal: {
       build(v) {
         const res = v.reveal.results.map((r, i) => rowHtml({ ...r, rank: i + 1, score: r.points, gained: 0 }, { temp: r.temp, showGain: false, delay: i * 60 })).join('');
-        setScreen(`<div class="topbar">${playersButton(v)}<span class="spacer"></span><span class="chip">PIN ${v.code}</span></div>${qpill(v)}<div class="banner answer-only">${answerHtml(v)}</div>
+        setScreen(`<div class="topbar">${playersButton(v)}<span class="spacer"></span><span class="chip">PIN ${v.code}</span></div>${qpill(v)}<div class="banner answer-only">${answerHtml(v)}</div>${infoHtml(v)}
           <div class="reveal-wrap"><div id="stage"></div><div class="reveal-side"><div class="white-text">Points this round</div>${res}</div></div>
           <div class="hostbar"><span class="grow">Answer revealed</span><button class="btn green" id="next">Leaderboard →</button></div>`);
         ui.stage = new Stage(document.getElementById('stage'), v.question);

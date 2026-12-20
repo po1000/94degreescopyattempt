@@ -61,8 +61,9 @@ Notes:
 3. For each question: a 3-second intro, then everyone drops **as many pins as they like** until the
    time runs out. Each pin shows how hot or cold it is, and your best pin counts. Once you hit 100°
    you're done. The round only ends early if **every** player has hit 100°.
-4. **Reveal:** the answer is written out (e.g. "Answer: 373.15 K"), the correct area glows with a
-   100° pin on it, and everyone's best pin is shown with their name. Then the **leaderboard**. The host clicks to move on.
+4. **Reveal** (when time is up, or once everyone hits 100°): the answer is written out (e.g.
+   "Answer: 373.15 K") with a short 💡 fact about it, the correct area glows with a 100° pin on it,
+   and everyone's best pin is shown with their name. Then the **leaderboard**. The host clicks to move on.
 5. After the last question comes the **podium**. "Play again" keeps the same players.
 
 ### Scoring
@@ -110,5 +111,6 @@ server/scenes/maps.js    map projections
 server/scenes/diagrams.js body, teeth, periodic table, piano, chess, clocks, shapes, number lines
 server/scenes/extra.js   guitar, music staff, dartboard, football pitch, tennis court, keyboards
 public/avatar.js         the avatar parts and editor
+server/info.js           the 💡 facts shown after each question
 public/                  the browser app (one page for players and host)
 ```

@@ -44,6 +44,10 @@ for (const q of all) {
   }
 }
 console.log(`${all.length - badQ}/${all.length} questions have a valid hot spot`);
+const noInfo = all.filter((q) => !q.info);
+for (const q of noInfo.slice(0, 20)) console.log('MISSING fact:', q.label);
+console.log(`${all.length - noInfo.length}/${all.length} questions have a "did you know" fact`);
+bad += noInfo.length;
 
 // Facts about the hand-built diagrams.
 const X = require('../server/scenes/extra');
