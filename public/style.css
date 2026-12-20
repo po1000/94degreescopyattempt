@@ -201,3 +201,7 @@ button:disabled { cursor: default; opacity: .45; }
 .info { margin: 8px 12px 0; background: #fff8e1; border-radius: 14px; padding: 10px 14px; display: flex; gap: 10px; align-items: flex-start; box-shadow: 0 4px 0 rgba(43,34,51,.12); animation: slidein .4s both .3s; }
 .info span { font-size: 22px; line-height: 1.2; }
 .info p { margin: 0; font-weight: 700; font-size: clamp(14px, 3.6vw, 18px); line-height: 1.35; text-align: left; }
+
+/* ------------------------------------------------------------ end game -- */
+.btn.danger { background: #d4152b; color: #fff; box-shadow: 0 4px 0 #8f0e1d; }
+.notice { background: #fff; color: var(--ink); border-left: 6px solid var(--pink-deep); border-radius: 12px; padding: 10px 14px; font-weight: 800; width: min(420px, 100%); box-shadow: 0 4px 0 rgba(43,34,51,.12); }

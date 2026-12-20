@@ -65,6 +65,10 @@ Notes:
    "Answer: 373.15 K") with a short 💡 fact about it, the correct area glows with a 100° pin on it,
    and everyone's best pin is shown with their name. Then the **leaderboard**. The host clicks to move on.
 5. After the last question comes the **podium**. "Play again" keeps the same players.
+6. **✕ End game** (red button, always visible to the host during a game) closes the game for
+   everyone: players go back to the join-with-PIN screen and the host gets a fresh lobby with a
+   new PIN. An ended game can never be resumed, even by refreshing. **🔄 New PIN** in the lobby
+   does the same. Removing every player mid-game also sends the host back to the lobby.
 
 ### Scoring
 

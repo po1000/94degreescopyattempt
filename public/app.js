@@ -8,7 +8,6 @@
   let clockOffset = 0;    // server clock minus local clock
   let renderedKey = '';
   let ui = {};            // element handles for the current screen
-  let overlay = null;     // 'kicked' | 'ended'
   let joinState = { step: 'pin', code: new URLSearchParams(location.search).get('pin') || '', error: '' };
   let pending = null;     // pin waiting for the server's temperature
   let modalOpen = false;
@@ -212,7 +211,6 @@
   }
 
   function render() {
-    if (overlay) return renderOverlay();
     if (!view) {
       renderedKey = '';
       return isHost ? setScreen('<div class="center"><div class="big-white">Setting up a game…</div></div>') : renderJoin();
@@ -227,11 +225,13 @@
     if (isHost && modalOpen) renderPlayersModal();
   }
 
-  function renderOverlay() {
+  // Back to the join-with-PIN screen, with a short note saying why.
+  function goHome(notice) {
+    store.del('hs-player');
+    view = null;
     renderedKey = '';
-    const msg = overlay === 'kicked' ? 'The host removed you from the game.' : 'This game has ended.';
-    setScreen(`<div class="center"><div class="logo">${LOGO}Hot Spot</div><div class="card"><h2 style="margin-top:0">${msg}</h2><button class="btn pink full" id="home">Back to start</button></div></div>`);
-    document.getElementById('home').onclick = () => { overlay = null; view = null; location.href = isHost ? '/host' : '/'; };
+    joinState = { step: 'pin', code: '', error: '', notice };
+    render();
   }
 
   function renderJoin() {
@@ -241,7 +241,7 @@
       ? `<input class="input" id="pin" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="Game PIN" value="${esc(s.code)}"><button class="btn full" id="go">Enter</button>`
       : `<div style="font-weight:800;margin-bottom:10px">Game PIN <b style="color:var(--pink-deep)">${esc(s.code)}</b></div>${Avatar.editorHtml(myAvatar)}<input class="input" id="nick" maxlength="16" autocomplete="off" placeholder="Your name"><button class="btn full" id="go">OK, go!</button>`;
     setScreen(`<div class="center"><div class="logo">${LOGO}Hot Spot</div><div class="tagline">Drop the pin. Feel the heat.</div>
-      <div class="card">${body}<div class="error" id="err">${esc(s.error)}</div></div>
+      ${s.notice ? `<div class="notice">${esc(s.notice)}</div>` : ''}<div class="card">${body}<div class="error" id="err">${esc(s.error)}</div></div>
       ${s.step === 'pin' ? '<a class="link" href="/host">Host a game →</a>' : '<a class="link" href="#" id="back">← Different PIN</a>'}</div>`);
     const input = document.getElementById(s.step === 'pin' ? 'pin' : 'nick');
     const go = document.getElementById('go');
@@ -252,7 +252,7 @@
       if (s.step === 'pin') {
         socket.emit('game:check', { code: val }, (r) => {
           go.disabled = false;
-          if (r && r.ok) { joinState = { step: 'name', code: val, error: '' }; }
+          if (r && r.ok) { joinState = { step: 'name', code: val, error: '', notice: '' }; }
           else joinState.error = (r && r.error) || 'Could not reach the server.';
           joinState.code = val;
           renderJoin();
@@ -482,6 +482,24 @@
     m.innerHTML = `<div class="card"><h3 style="margin-top:0">Players (${view.players.length}/${view.maxPlayers})</h3>${view.players.map((p) => `<div class="mrow"><span>${esc(p.name)}${p.connected ? '' : ' <span class="muted">(offline)</span>'}</span><button class="btn small pink" data-kick="${p.id}">Remove</button></div>`).join('') || '<p>No players.</p>'}<button class="btn full" id="mclose">Close</button></div>`;
   }
 
+  // Ends the current game for everyone and opens a fresh lobby with a new PIN. The old game is
+  // gone for good, so refreshing or reopening /host can never bring it back.
+  function endGame(question) {
+    if (question && !confirm(question)) return;
+    socket.emit('host:endGame', null, (r) => {
+      if (!r || !r.code) return toast('Could not end the game — try again.');
+      store.set('hs-host', r);
+      modalOpen = false;
+      renderPlayersModal();
+      renderedKey = '';
+      render(); // redraw even if we were already on a lobby screen (new PIN)
+      toast('Game ended. New PIN: ' + r.code);
+    });
+  }
+  const END_Q = 'End the game for everyone? Players go back to the join screen and you get a fresh lobby.';
+  const endBtn = '<button class="btn danger small" id="endgame">✕ End game</button>';
+  const bindEnd = () => { const b = document.getElementById('endgame'); if (b) b.onclick = () => endGame(END_Q); };
+
   const HOST = {
     lobby: {
       build(v) {
@@ -491,11 +509,11 @@
             <div class="pinbox"><div class="url">Join at <b>${esc(url.replace(/^https?:\/\//, ''))}</b> with Game PIN:</div><div class="code">${v.code}</div></div>
             <div class="white-text" id="pc"></div><div class="players" id="pl"></div>
             <button class="btn green" id="start" style="font-size:22px;padding:16px 34px">Start game</button>
-            <a class="link" href="#" id="newgame" style="font-size:14px">Start a fresh lobby</a>
+            <button class="btn white small" id="newgame">🔄 New PIN</button>
           </div>${hostSettingsHtml(v)}</div>`);
         bindSettings();
         document.getElementById('start').onclick = () => socket.emit('host:start', null, (r) => { if (r && r.error) toast(r.error); });
-        document.getElementById('newgame').onclick = (e) => { e.preventDefault(); if (confirm('Close this lobby and make a new PIN?')) { socket.emit('host:close'); store.del('hs-host'); location.reload(); } };
+        document.getElementById('newgame').onclick = () => endGame(view && view.players.length ? 'Make a new PIN? Everyone in this lobby goes back to the join screen.' : null);
       },
       update(v) {
         document.getElementById('pc').textContent = `${v.players.length} / ${v.maxPlayers} players${v.players.length ? ' · tap × to remove someone' : ' · waiting for players…'}`;
@@ -505,13 +523,18 @@
       },
     },
     intro: {
-      build(v) { introBuild(v); },
+      build(v) {
+        introBuild(v);
+        $app.insertAdjacentHTML('beforeend', `<div class="hostbar">${endBtn}<span class="grow"></span></div>`);
+        bindEnd();
+      },
     },
     question: {
       build(v) {
         setScreen(`<div class="topbar">${playersButton(v)}<span class="chip" id="done"></span><span class="spacer"></span><span class="chip">PIN ${v.code}</span><span class="timeleft" id="tl"></span></div>
           ${qpill(v)}${timerHtml}<div id="stage"></div>
-          <div class="hostbar"><span class="grow">Players are dropping pins…</span><button class="btn white small" id="skip">End round now</button></div>`);
+          <div class="hostbar">${endBtn}<span class="grow">Players are dropping pins…</span><button class="btn white small" id="skip">End round now</button></div>`);
+        bindEnd();
         ui.timer = $app.querySelector('.timerbar');
         ui.timeLeft = document.getElementById('tl');
         ui.stage = new Stage(document.getElementById('stage'), v.question);
@@ -528,7 +551,8 @@
         const res = v.reveal.results.map((r, i) => rowHtml({ ...r, rank: i + 1, score: r.points, gained: 0 }, { temp: r.temp, showGain: false, delay: i * 60 })).join('');
         setScreen(`<div class="topbar">${playersButton(v)}<span class="spacer"></span><span class="chip">PIN ${v.code}</span></div>${qpill(v)}<div class="banner answer-only">${answerHtml(v)}</div>${infoHtml(v)}
           <div class="reveal-wrap"><div id="stage"></div><div class="reveal-side"><div class="white-text">Points this round</div>${res}</div></div>
-          <div class="hostbar"><span class="grow">Answer revealed</span><button class="btn green" id="next">Leaderboard →</button></div>`);
+          <div class="hostbar">${endBtn}<span class="grow"></span><button class="btn green" id="next">Leaderboard →</button></div>`);
+        bindEnd();
         ui.stage = new Stage(document.getElementById('stage'), v.question);
         ui.stage.showAnswer(v.reveal.targetsSvg, v.reveal.hot);
         ui.stage.setPins(revealPins(v, null).map((p) => (p.answer ? p : { ...p, small: false })));
@@ -540,18 +564,20 @@
       build(v) {
         setScreen(`<div class="topbar">${playersButton(v)}<span class="spacer"></span><span class="chip">Question ${v.qIndex + 1} of ${v.total}</span></div>
           <div class="center"><div class="big-white">Leaderboard</div><div class="board">${v.ranking.map((r, i) => rowHtml(r, { delay: i * 70 })).join('')}</div></div>
-          <div class="hostbar"><button class="btn white small" id="end">End game</button><span class="grow"></span><button class="btn green" id="next">${v.isLast ? 'Final results 🏆' : 'Next question →'}</button></div>`);
+          <div class="hostbar">${endBtn}${v.isLast ? '' : '<button class="btn white small" id="podium">Skip to final results</button>'}<span class="grow"></span><button class="btn green" id="next">${v.isLast ? 'Final results 🏆' : 'Next question →'}</button></div>`);
         document.getElementById('next').onclick = () => socket.emit('host:next');
-        document.getElementById('end').onclick = () => { if (confirm('End the game now and show the podium?')) socket.emit('host:end'); };
+        const pod = document.getElementById('podium');
+        if (pod) pod.onclick = () => { if (confirm('Stop here and show the podium?')) socket.emit('host:end'); };
+        bindEnd();
         bindPlayersButton();
       },
     },
     podium: {
       build(v) {
         setScreen(`<div class="center"><div class="big-white">🏆 Final results 🏆</div>${podiumHtml(v, null)}</div>
-          <div class="hostbar"><button class="btn white" id="newgame">New PIN</button><span class="grow"></span><button class="btn green" id="again">Play again (same players)</button></div>`);
+          <div class="hostbar">${endBtn}<span class="grow"></span><button class="btn green" id="again">Play again (same players)</button></div>`);
         document.getElementById('again').onclick = () => socket.emit('host:lobby');
-        document.getElementById('newgame').onclick = () => { socket.emit('host:close'); store.del('hs-host'); location.reload(); };
+        bindEnd();
         confetti();
       },
     },
@@ -560,7 +586,7 @@
   /* -------------------------------------------------------------- ticker -- */
   function tick() {
     const v = view;
-    if (v && !overlay) {
+    if (v) {
       if (v.phase === 'question' && ui.timer) {
         const left = Math.max(0, v.endsAt - now());
         ui.timer.firstElementChild.style.width = (100 * left) / v.limit + '%';
@@ -587,12 +613,7 @@
       const s = store.get('hs-player');
       if (s) {
         socket.emit('player:resume', s, (r) => {
-          if (r.error) {
-            store.del('hs-player');
-            if (r.error === 'kicked') overlay = 'kicked';
-            view = null;
-            render();
-          }
+          if (r.error) goHome(r.error === 'kicked' ? 'The host removed you from the game.' : 'That game has ended.');
         });
       } else render();
     }
@@ -606,14 +627,8 @@
     view = v;
     render();
   });
-  socket.on('kicked', () => { store.del('hs-player'); overlay = 'kicked'; view = null; render(); });
-  socket.on('ended', () => {
-    if (isHost) return;
-    store.del('hs-player');
-    overlay = 'ended';
-    view = null;
-    render();
-  });
+  socket.on('kicked', () => goHome('The host removed you from the game.'));
+  socket.on('ended', () => { if (!isHost) goHome('The host ended the game. Enter a new PIN to play again.'); });
 
   render();
 })();

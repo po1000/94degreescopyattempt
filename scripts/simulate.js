@@ -27,7 +27,7 @@ async function until(fn, ms = 15000) {
   await new Promise((r) => srv.stdout.on('data', (d) => d.toString().includes('running') && r()));
   try {
     const host = await client();
-    const { code } = await emit(host, 'host:create');
+    const { code, hostToken: firstHostToken } = await emit(host, 'host:create');
     assert(/^\d{6}$/.test(code), '6-digit game PIN ' + code);
     host.emit('host:settings', { count: 5, seconds: 5, cats: ['world', 'body', 'puzzles', 'science', 'history', 'usa'] });
 
@@ -106,6 +106,39 @@ async function until(fn, ms = 15000) {
     host.emit('host:lobby');
     await until(() => host.state.phase === 'lobby');
     assert(host.state.players.length === 9, 'play again keeps players');
+
+    // Removing every player mid-game sends the host back to the lobby.
+    host.emit('host:settings', { count: 5, seconds: 30 });
+    assert(!(await emit(host, 'host:start')).error, 'second game started');
+    await until(() => host.state.phase === 'question' || host.state.phase === 'intro');
+    for (const p of host.state.players.map((x) => x.id)) host.emit('host:kick', p);
+    await until(() => host.state.phase === 'lobby' && host.state.players.length === 0);
+    assert(true, 'removing every player mid-game returns the host to the lobby');
+
+    // "End game": players go back to the join screen, the old PIN and host link stop working,
+    // and the host gets a fresh lobby with a new PIN.
+    const fresh = [];
+    for (const name of ['Eve', 'Fay']) {
+      const p = await client();
+      const r = await emit(p, 'player:join', { code, name });
+      p.token = r.token; p.ended = false; p.on('ended', () => { p.ended = true; });
+      fresh.push(p);
+    }
+    assert(!(await emit(host, 'host:start')).error, 'third game started');
+    await until(() => host.state.phase === 'question' || host.state.phase === 'intro');
+    const oldCode = code;
+    const ended = await emit(host, 'host:endGame');
+    assert(ended.code && ended.code !== oldCode, `End game gives the host a new PIN (${oldCode} → ${ended.code})`);
+    await until(() => fresh.every((p) => p.ended));
+    assert(true, 'every player was told the game ended');
+    await until(() => host.state.code === ended.code && host.state.phase === 'lobby' && host.state.players.length === 0);
+    assert(true, 'host is waiting in a fresh, empty lobby');
+    assert((await emit(fresh[0], 'player:resume', { code: oldCode, token: fresh[0].token })).error, 'players cannot rejoin the ended game');
+    assert((await emit(await client(), 'game:check', { code: oldCode })).error, 'the old PIN no longer works');
+    assert((await emit(await client(), 'host:resume', { code: oldCode, hostToken: firstHostToken })).error, 'refreshing the host page cannot resume the ended game');
+    const resumed = await client();
+    assert((await emit(resumed, 'host:resume', ended)).ok, 'refreshing the host page brings back the new lobby');
+
     console.log('\nAll simulation checks passed.');
   } catch (e) {
     console.error(e);

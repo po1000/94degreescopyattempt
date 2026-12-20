@@ -73,6 +73,16 @@ io.on('connection', (socket) => {
   socket.on('host:end', asHost((g) => g.endEarly()));
   socket.on('host:lobby', asHost((g) => g.backToLobby()));
   socket.on('host:close', asHost((g) => g.destroy()));
+  // "End game" (and "New PIN"): close this game for everyone and give the host a fresh,
+  // empty lobby with a new PIN, keeping their settings.
+  socket.on('host:endGame', asHost((g, _, cb) => {
+    const settings = { ...g.settings };
+    g.destroy();
+    const fresh = new Game(io);
+    fresh.settings = settings;
+    attachHost(fresh);
+    ack(cb)({ code: fresh.code, hostToken: fresh.hostToken });
+  }));
 
   socket.on('game:check', ({ code } = {}, cb) => {
     const g = games.get(String(code || '').trim());

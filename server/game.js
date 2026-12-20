@@ -84,6 +84,8 @@ class Game {
         const s = this.io.sockets.sockets.get(sid);
         if (s) { s.emit('kicked'); s.leave(this.code); s.data.game = null; }
       }
+      // Removing the last player mid-game ends it: the host goes back to waiting in the lobby.
+      if (!this.players.size && this.phase !== 'lobby') { this.backToLobby(); return; }
       this.maybeEndRound();
       this.broadcast();
       return;
@@ -295,11 +297,21 @@ class Game {
   clearTimer() { if (this.timer) clearTimeout(this.timer); this.timer = null; }
   touch() { this.lastActivity = Date.now(); }
   dropGenerated() { for (const q of this.questions) if (q.generated) Q.dropScene(q.sceneId); }
+  // Close the game for good: players are sent back to the join screen, and the PIN and the
+  // host's old link stop working, so nothing can resume it.
   destroy() {
     this.clearTimer();
     this.dropGenerated();
-    this.io.to(this.code).emit('ended');
     games.delete(this.code);
+    for (const p of this.players.values()) {
+      for (const sid of p.sockets) this.io.sockets.sockets.get(sid)?.emit('ended');
+    }
+    for (const sid of [...this.hostSockets, ...[...this.players.values()].flatMap((p) => [...p.sockets])]) {
+      const s = this.io.sockets.sockets.get(sid);
+      if (s) { s.leave(this.code); s.data.game = null; }
+    }
+    this.players.clear();
+    this.hostSockets.clear();
   }
 }
 
