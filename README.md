@@ -8,7 +8,7 @@ after every question, and a podium at the end.
 
 ## Run it
 
-You need [Node.js](https://nodejs.org) 18 or newer.
+You need [Node.js](https://nodejs.org) 22 or newer (one of the map libraries needs it).
 
 ```bash
 npm install
