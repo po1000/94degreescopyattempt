@@ -37,7 +37,7 @@
 
   /* ------------------------------------------------------ heat colours -- */
   // Fixed heat bands: blue when cold, then yellow -> orange -> red as you get closer.
-  const HEAT = [[20, '#23A1F0'], [35, '#FFCC41'], [46, '#F79931'], [69, '#EF6621'], [85, '#E73310'], [100, '#DF0000']];
+  const HEAT = [[24, '#23A1F0'], [35, '#FFCC41'], [54, '#F79931'], [69, '#EF6621'], [85, '#E73310'], [100, '#DF0000']];
   function tempColor(t) {
     if (t == null || t < 0) return '#2b2233'; // pin still waiting for its temperature
     return HEAT.find(([max]) => t <= max)[1];

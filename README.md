@@ -71,7 +71,7 @@ Each pin gets a temperature from 0° to 100° based on how far it is from the an
 across the picture. 100° means you're on it. Roughly: 5% of the picture away ≈ 87°,
 10% ≈ 77°, 20% ≈ 57°, 30% ≈ 39°, half the picture ≈ 14°.
 
-| Temperature | 0–20° | 21–35° | 36–46° | 47–69° | 70–85° | 86–100° |
+| Temperature | 0–24° | 25–35° | 36–54° | 55–69° | 70–85° | 86–100° |
 |---|---|---|---|---|---|---|
 | Pin colour | `#23A1F0` blue | `#FFCC41` | `#F79931` | `#EF6621` | `#E73310` | `#DF0000` red |
 
