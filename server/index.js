@@ -15,7 +15,12 @@ app.get('/healthz', (req, res) => res.send('ok'));
 auth.install(app);
 const pub = path.join(__dirname, '..', 'public');
 app.use(express.static(pub, { index: false }));
-app.get(['/', '/host'], (req, res) => res.sendFile(path.join(pub, 'index.html')));
+// Stamp script/style URLs with this server's start time, so after every deploy browsers
+// fetch the new files instead of reusing an old cached copy.
+const BUILD = Date.now().toString(36);
+const indexHtml = require('fs').readFileSync(path.join(pub, 'index.html'), 'utf8')
+  .replace(/(href|src)="\/(style\.css|avatar\.js|app\.js)"/g, `$1="/$2?v=${BUILD}"`);
+app.get(['/', '/host'], (req, res) => res.set('Cache-Control', 'no-cache').type('html').send(indexHtml));
 app.get('/api/scene/:id', (req, res) => {
   const json = Q.getSceneJson(req.params.id);
   if (!json) return res.status(404).json({ error: 'not found' });
