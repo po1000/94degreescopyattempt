@@ -420,6 +420,6 @@ function shapesScene(kind, seed) {
 }
 
 module.exports = {
-  bodyScene, BODY_TARGETS, teethScene, periodicScene, elementTarget, solarScene,
+  bodyScene, BODY_TARGETS, teethScene, periodicScene, elementCell, elementTarget, solarScene,
   lineScene, lineTarget, pianoScene, chessScene, squareTarget, clockScene, shapesScene, SHAPE_PUZZLES,
 };

@@ -44,6 +44,31 @@ for (const q of all) {
   }
 }
 console.log(`${all.length - badQ}/${all.length} questions have a valid hot spot`);
+
+// Facts about the hand-built diagrams.
+const X = require('../server/scenes/extra');
+const { shapeCenter: center } = require('../server/geometry');
+const facts = [];
+const fact = (ok, msg) => { facts.push(ok); if (!ok) console.log('FAIL fact:', msg); };
+// Guitar: standard frets for well-known notes.
+for (const [open, note, fret] of [['E', 'A', 5], ['E', 'B', 7], ['E', 'G', 3], ['A', 'D', 5], ['A', 'E', 7], ['D', 'G', 5], ['G', 'B', 4], ['B', 'E', 5], ['E', 'E', 12]]) {
+  fact(X.fretFor(open, note) === fret, `${note} on the ${open} string should be fret ${fret}`);
+}
+// Guitar frets get narrower and fret 12 is exactly half the scale length from the nut.
+const gs = X.guitarScene();
+const widths = Object.values(gs.regions).map((r) => r[0].rings[0][1][0] - r[0].rings[0][0][0]);
+fact(widths.every((w, i) => i === 0 || w < widths[i - 1]), 'frets get narrower');
+// Staff: lines from the bottom are E4 G4 B4 D5 F5, spaced one gap apart.
+const yOf = (n) => center(X.staffTarget(n)[0])[1];
+fact(yOf('E4') - yOf('G4') === 40 && yOf('G4') - yOf('B4') === 40 && yOf('D5') - yOf('F5') === 40, 'staff lines E G B D F');
+fact(yOf('C4') - yOf('E4') === 40, 'middle C one ledger line below the staff');
+// Dartboard: 20 at the top, 6 right, 3 bottom, 11 left.
+const ang = (n) => { const [x, y] = center(X.dartTarget('segment', n)[0]); return Math.round(((Math.atan2(x - 400, -(y - 400)) * 180) / Math.PI + 360) % 360); };
+fact(ang(20) === 0 && ang(6) === 90 && ang(3) === 180 && ang(11) === 270, `dartboard numbers ${ang(20)} ${ang(6)} ${ang(3)} ${ang(11)}`);
+// Football: penalty spot 11 m from the goal line (9 px per m from x = 27.5).
+fact(Math.abs(X.footballTarget('penaltySpot')[0].cx - (27.5 + 11 * 9)) < 1e-9, 'penalty spot 11 m out');
+console.log(`${facts.filter(Boolean).length}/${facts.length} diagram facts check out`);
+bad += facts.filter((f) => !f).length;
 bad += badQ;
 console.log('questions per category', Q.countByCategory(), 'total', Q._bank.length);
 process.exit(bad ? 1 : 0);

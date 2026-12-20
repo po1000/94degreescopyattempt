@@ -1,6 +1,6 @@
 'use strict';
 const crypto = require('crypto');
-const { targetDistance, temperature, pinPoints, shapeCenter, shapeSvg } = require('./geometry');
+const { targetDistance, temperature, roundScore, shapeCenter, shapeSvg } = require('./geometry');
 const Q = require('./questions');
 
 const MAX_PLAYERS = 10;
@@ -8,6 +8,16 @@ const INTRO_MS = 3500;
 const LIMITS = { count: [5, 30], seconds: [5, 120] };
 const MAX_PINS = 300;      // per player per question, just to stop runaway scripts
 const MIN_PIN_GAP_MS = 100;
+// Avatar parts: how many options each part has (the browser draws them; see public/avatar.js).
+const AVATAR_PARTS = { c: 10, s: 5, e: 7, m: 6, h: 8 };
+function cleanAvatar(a) {
+  const out = {};
+  for (const [k, n] of Object.entries(AVATAR_PARTS)) {
+    const v = Math.floor(Number(a && a[k]));
+    out[k] = Number.isFinite(v) && v >= 0 && v < n ? v : crypto.randomInt(n);
+  }
+  return out;
+}
 const clamp = (v, [a, b], d) => (Number.isFinite(+v) ? Math.max(a, Math.min(b, Math.round(+v))) : d);
 
 const games = new Map();
@@ -45,17 +55,24 @@ class Game {
   }
 
   /* ------------------------------------------------------------ players -- */
-  join(name, socket) {
+  join(name, socket, avatar) {
     if (this.phase !== 'lobby') return { error: 'This game has already started.' };
     const n = cleanName(name);
     if (!n) return { error: 'Please enter a name.' };
     if (this.players.size >= MAX_PLAYERS) return { error: `This game is full (${MAX_PLAYERS} players max).` };
     for (const p of this.players.values()) if (p.name.toLowerCase() === n.toLowerCase()) return { error: 'That name is taken. Pick another one.' };
-    const p = { token: token(), id: publicId(), name: n, score: 0, sockets: new Set([socket.id]), round: null, gained: 0, lastRank: null };
+    const p = { token: token(), id: publicId(), name: n, avatar: cleanAvatar(avatar), score: 0, sockets: new Set([socket.id]), round: null, gained: 0, lastRank: null };
     this.players.set(p.token, p);
     this.touch();
     this.broadcast();
     return { token: p.token };
+  }
+
+  setAvatar(tok, avatar) {
+    const p = this.players.get(tok);
+    if (!p || this.phase !== 'lobby') return; // avatars can only change in the lobby
+    p.avatar = cleanAvatar(avatar);
+    this.broadcast();
   }
 
   kick(id) {
@@ -111,7 +128,7 @@ class Game {
     this.reveal = null;
     this.phase = 'intro';
     this.introEnds = Date.now() + INTRO_MS;
-    for (const p of this.players.values()) p.round = { pins: [], found: false, points: 0, lastPin: 0 };
+    for (const p of this.players.values()) p.round = { pins: [], found: false, lastPin: 0 };
     this.setTimer(INTRO_MS, () => this.beginQuestion());
     this.broadcast();
   }
@@ -138,9 +155,7 @@ class Game {
     if (!Number.isFinite(x) || !Number.isFinite(y) || x < -20 || y < -20 || x > q.w + 20 || y > q.h + 20) return { error: 'bad pin' };
     const elapsed = Math.min(this.qLimit, now - this.qStart);
     const temp = temperature(targetDistance(q.targets, x, y), q.scale);
-    const pts = pinPoints(temp, elapsed, this.qLimit);
-    r.pins.push({ x, y, temp, points: pts, t: elapsed });
-    r.points = Math.max(r.points, pts);
+    r.pins.push({ x, y, temp, t: elapsed });
     if (temp === 100) r.found = true;
     this.touch();
     this.maybeEndRound();
@@ -164,14 +179,14 @@ class Game {
     before.forEach((r) => { this.players.get(r.token).lastRank = this.qIndex === 0 ? null : r.rank; });
     const results = [];
     for (const p of this.players.values()) {
-      const r = p.round;
-      p.gained = r.points;
-      p.score += r.points;
-      const best = r.pins.reduce((b, pin) => (!b || pin.temp > b.temp || (pin.temp === b.temp && pin.t < b.t) ? pin : b), null);
-      results.push({ id: p.id, name: p.name, temp: best ? best.temp : null, points: r.points, x: best ? best.x : null, y: best ? best.y : null, t: best ? best.t : null });
+      const { points, pin: best } = roundScore(p.round.pins, this.qLimit);
+      p.gained = points;
+      p.score += points;
+      results.push({ id: p.id, name: p.name, avatar: p.avatar, temp: best ? best.temp : null, points, x: best ? best.x : null, y: best ? best.y : null, t: best ? best.t : null });
     }
     results.sort((a, b) => b.points - a.points || (b.temp ?? -1) - (a.temp ?? -1));
     this.reveal = {
+      answer: q.answer || '',
       targetsSvg: q.targets.map(shapeSvg).join(''),
       hot: q.targets.map(shapeCenter),
       results,
@@ -215,7 +230,7 @@ class Game {
     const list = [...this.players.values()].sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
     // Tied scores share a rank.
     return list.map((p) => ({
-      token: p.token, id: p.id, name: p.name, score: p.score, gained: p.gained, lastRank: p.lastRank,
+      token: p.token, id: p.id, name: p.name, avatar: p.avatar, score: p.score, gained: p.gained, lastRank: p.lastRank,
       rank: 1 + list.filter((o) => o.score > p.score).length,
     }));
   }
@@ -225,7 +240,7 @@ class Game {
     const v = {
       code: this.code, phase: this.phase, role, serverNow: Date.now(),
       settings: this.settings, maxPlayers: MAX_PLAYERS,
-      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, connected: p.sockets.size > 0 })),
+      players: [...this.players.values()].map((p) => ({ id: p.id, name: p.name, avatar: p.avatar, connected: p.sockets.size > 0 })),
     };
     if (role === 'host') {
       v.categories = Q.CATEGORIES;
@@ -252,7 +267,7 @@ class Game {
       if (p) {
         const rank = this.ranking().find((r) => r.token === tok);
         v.me = {
-          id: p.id, name: p.name, score: p.score, gained: p.gained, rank: rank ? rank.rank : null,
+          id: p.id, name: p.name, avatar: p.avatar, score: p.score, gained: p.gained, rank: rank ? rank.rank : null,
           pins: p.round ? p.round.pins.map(({ x, y, temp }) => ({ x, y, temp })) : [],
           found: p.round ? p.round.found : false,
         };

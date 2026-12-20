@@ -50,17 +50,19 @@ Notes:
 
 ## How a game works
 
-1. The host opens `/host` and gets a 6-digit PIN. Players join with the PIN and a name.
+1. The host opens `/host` and gets a 6-digit PIN. Players join with the PIN and a name, and build a
+   wacky avatar (colour, body, eyes, mouth, hat). They can change it until the game starts.
    Names must be unique; at most 10 players.
 2. The host can remove anyone (× in the lobby, or the 👥 button during the game) and chooses:
    - **Questions:** 5–30
    - **Seconds per question:** 5–120
-   - **Topics:** World maps, USA, Body & teeth, Science & numbers, History, Puzzles
+   - **Topics:** World maps, USA, Body & teeth, Science & numbers, Space, History, Music, Sport,
+     Tech & everyday, Puzzles
 3. For each question: a 3-second intro, then everyone drops **as many pins as they like** until the
    time runs out. Each pin shows how hot or cold it is, and your best pin counts. Once you hit 100°
    you're done. The round only ends early if **every** player has hit 100°.
-4. **Reveal:** the correct area glows, with a 100° pin on it, and everyone's best pin is shown
-   with their name. Then the **leaderboard**. The host clicks to move on.
+4. **Reveal:** the answer is written out (e.g. "Answer: 373.15 K"), the correct area glows with a
+   100° pin on it, and everyone's best pin is shown with their name. Then the **leaderboard**. The host clicks to move on.
 5. After the last question comes the **podium**. "Play again" keeps the same players.
 
 ### Scoring
@@ -73,8 +75,13 @@ across the picture. 100° means you're on it. Roughly: 5% of the picture away �
 |---|---|---|---|---|---|---|
 | Pin colour | `#23A1F0` blue | `#FFCC41` | `#F79931` | `#EF6621` | `#E73310` | `#DF0000` red |
 
-Points for a pin = `1000 × (temperature/100)² × speed`, where speed goes from 100% (instant) down
-to 50% (at the buzzer). Your score for the question is your best-scoring pin, so up to 1000 points.
+Points for a round:
+- **Found it (reached 100°):** 600–1000 points. The sooner you first hit 100°, the more you get
+  (1000 at the very start, 600 at the buzzer).
+- **Didn't find it:** up to about 540 points for your hottest pin (`550 × (temperature/100)²`),
+  a bit less the later that pin came.
+
+So finding the answer always beats a near miss, and among finders the fastest wins.
 
 Players who disconnect (phone locks, page reloads) rejoin the game automatically.
 
@@ -83,8 +90,9 @@ Players who disconnect (phone locks, page reloads) rejoin the game automatically
 - Countries and US states use the real borders (Natural Earth and US Census data via `world-atlas` /
   `us-atlas`). The answer region is the exact shape drawn on screen.
 - Cities and landmarks use their real coordinates, projected onto the same map.
-- Diagrams (periodic table, piano, chessboard, clocks, teeth, solar-system order) are generated
-  from their rules, so the answer can't drift from the picture.
+- Diagrams (periodic table, piano, guitar frets, music staff, dartboard, football pitch, tennis
+  court, keyboards, chessboard, clocks, teeth, solar-system order) are generated from their real
+  rules and measurements, so the answer can't drift from the picture.
 - `npm run check` checks that known capitals fall inside their country/state, and that every
   question's revealed answer really scores 100°.
 - `npm test` also checks the round-ending rule and plays a full game with 10 bots: PIN, kicking,
@@ -96,9 +104,11 @@ Players who disconnect (phone locks, page reloads) rejoin the game automatically
 server/index.js          web server + Socket.IO events
 server/auth.js           optional site password (SITE_PASSWORD)
 server/game.js           lobby, timers, scoring, leaderboard
-server/questions.js      the question bank (374 questions) and topic picker
+server/questions.js      the question bank (505 questions, each with a written answer) and topic picker
 server/geometry.js       hot/cold distance + points
 server/scenes/maps.js    map projections
 server/scenes/diagrams.js body, teeth, periodic table, piano, chess, clocks, shapes, number lines
+server/scenes/extra.js   guitar, music staff, dartboard, football pitch, tennis court, keyboards
+public/avatar.js         the avatar parts and editor
 public/                  the browser app (one page for players and host)
 ```

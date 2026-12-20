@@ -12,6 +12,11 @@
   let joinState = { step: 'pin', code: new URLSearchParams(location.search).get('pin') || '', error: '' };
   let pending = null;     // pin waiting for the server's temperature
   let modalOpen = false;
+  let myAvatar = (() => { // remembered between games on this device
+    try { const a = JSON.parse(localStorage.getItem('hs-avatar')); return a ? Avatar.safe(a) : Avatar.random(); } catch { return Avatar.random(); }
+  })();
+  const saveAvatar = (a) => { myAvatar = a; try { localStorage.setItem('hs-avatar', JSON.stringify(a)); } catch { /* private mode */ } };
+  const av = (a, cls = 'av sm') => (a ? Avatar.svg(a, cls) : '');
   const now = () => Date.now() + clockOffset;
 
   const store = {
@@ -234,12 +239,13 @@
     const s = joinState;
     const body = s.step === 'pin'
       ? `<input class="input" id="pin" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="Game PIN" value="${esc(s.code)}"><button class="btn full" id="go">Enter</button>`
-      : `<div style="font-weight:800;margin-bottom:10px">Game PIN <b style="color:var(--pink-deep)">${esc(s.code)}</b></div><input class="input" id="nick" maxlength="16" autocomplete="off" placeholder="Your name"><button class="btn full" id="go">OK, go!</button>`;
+      : `<div style="font-weight:800;margin-bottom:10px">Game PIN <b style="color:var(--pink-deep)">${esc(s.code)}</b></div>${Avatar.editorHtml(myAvatar)}<input class="input" id="nick" maxlength="16" autocomplete="off" placeholder="Your name"><button class="btn full" id="go">OK, go!</button>`;
     setScreen(`<div class="center"><div class="logo">${LOGO}Hot Spot</div><div class="tagline">Drop the pin. Feel the heat.</div>
       <div class="card">${body}<div class="error" id="err">${esc(s.error)}</div></div>
       ${s.step === 'pin' ? '<a class="link" href="/host">Host a game →</a>' : '<a class="link" href="#" id="back">← Different PIN</a>'}</div>`);
     const input = document.getElementById(s.step === 'pin' ? 'pin' : 'nick');
     const go = document.getElementById('go');
+    if (s.step !== 'pin') Avatar.bind($app, () => myAvatar, saveAvatar);
     const submit = () => {
       const val = input.value.trim();
       go.disabled = true;
@@ -252,7 +258,7 @@
           renderJoin();
         });
       } else {
-        socket.emit('player:join', { code: s.code, name: val }, (r) => {
+        socket.emit('player:join', { code: s.code, name: val, avatar: myAvatar }, (r) => {
           go.disabled = false;
           if (r && r.token) { store.set('hs-player', { code: r.code, token: r.token }); joinState.error = ''; }
           else { joinState.error = (r && r.error) || 'Could not join.'; document.getElementById('err').textContent = joinState.error; }
@@ -269,13 +275,14 @@
 
   /* ------------------------------------------------------ shared pieces -- */
   const qpill = (v) => `<div class="qpill"><div class="num">${v.qIndex + 1}/${v.total}</div><div class="label">${esc(v.question.label)}<small>${esc(v.question.sub || '')}</small></div></div>`;
+  const answerHtml = (v) => (v.reveal && v.reveal.answer ? `<div class="answer">Answer: <b>${esc(v.reveal.answer)}</b></div>` : '');
   const timerHtml = '<div class="timerbar"><div></div></div>';
 
   function rowHtml(r, { me, showGain = true, delay = 0, temp } = {}) {
     let mv = '';
     if (r.lastRank && r.lastRank !== r.rank) mv = r.lastRank > r.rank ? `<span class="mv up">▲${r.lastRank - r.rank}</span>` : `<span class="mv down">▼${r.rank - r.lastRank}</span>`;
     const t = temp !== undefined ? `<span class="tmp" style="background:${tempColor(temp)}">${temp == null ? '—' : temp + '°'}</span>` : '';
-    return `<div class="row${me ? ' me' : ''}" style="animation-delay:${delay}ms"><span class="rk r${r.rank}">${r.rank}</span><span class="nm">${esc(r.name)}</span>${t}${mv}${showGain && r.gained ? `<span class="gain">+${r.gained}</span>` : ''}<span>${r.score}</span></div>`;
+    return `<div class="row${me ? ' me' : ''}" style="animation-delay:${delay}ms"><span class="rk r${r.rank}">${r.rank}</span>${av(r.avatar)}<span class="nm">${esc(r.name)}</span>${t}${mv}${showGain && r.gained ? `<span class="gain">+${r.gained}</span>` : ''}<span>${r.score}</span></div>`;
   }
 
   function introBuild(v) {
@@ -297,7 +304,7 @@
 
   function podiumHtml(v, myId) {
     const top = v.ranking.slice(0, 3);
-    const step = (r, i) => r ? `<div class="step p${i}"><div class="who">${esc(r.name)}</div><div class="sc">${r.score}</div><div class="block">${r.rank}</div></div>` : '<div class="step" style="visibility:hidden"></div>';
+    const step = (r, i) => r ? `<div class="step p${i}">${av(r.avatar, 'av podium-av')}<div class="who">${esc(r.name)}</div><div class="sc">${r.score}</div><div class="block">${r.rank}</div></div>` : '<div class="step" style="visibility:hidden"></div>';
     const rest = v.ranking.slice(3).map((r, i) => rowHtml(r, { me: r.id === myId, showGain: false, delay: 2400 + i * 80 })).join('');
     return `<div class="podium">${step(top[1], 2)}${step(top[0], 1)}${step(top[2], 3)}</div><div class="board">${rest}</div>`;
   }
@@ -320,16 +327,19 @@
   /* ------------------------------------------------------------- player -- */
   const PLAYER = {
     lobby: {
-      build() {
+      build(v) {
+        if (v.me && v.me.avatar) saveAvatar(v.me.avatar);
         setScreen(`<div class="center"><div class="logo" style="font-size:44px">${LOGO}Hot Spot</div>
           <div class="card"><div class="muted" style="font-weight:800">You're in as</div><div style="font-size:30px;font-weight:900;color:var(--pink-deep)" id="me"></div>
+          ${Avatar.editorHtml(myAvatar)}<div class="muted" style="font-size:13px;font-weight:700">You can change your look until the game starts.</div>
           <div style="font-weight:800;margin-top:8px">Waiting for the host to start…</div></div>
           <div class="players" id="pl"></div><a class="link" href="#" id="leave">Leave game</a></div>`);
+        Avatar.bind($app, () => myAvatar, (a) => { saveAvatar(a); socket.emit('player:avatar', a); });
         document.getElementById('leave').onclick = (e) => { e.preventDefault(); socket.emit('player:leave'); store.del('hs-player'); view = null; joinState = { step: 'pin', code: '', error: '' }; render(); };
       },
       update(v) {
         document.getElementById('me').textContent = v.me ? v.me.name : '';
-        document.getElementById('pl').innerHTML = v.players.map((p) => `<span class="pchip${p.connected ? '' : ' off'}">${esc(p.name)}</span>`).join('');
+        document.getElementById('pl').innerHTML = v.players.map((p) => `<span class="pchip${p.connected ? '' : ' off'}">${av(p.avatar)}${esc(p.name)}</span>`).join('');
       },
     },
     intro: { build: introBuild },
@@ -369,7 +379,7 @@
           ? `<span class="pts">+${mine.points}</span> &nbsp;Your best pin: <b style="color:${tempColor(mine.temp)}">${mine.temp}°</b>`
           : 'No pin dropped this time · <span class="pts">+0</span>';
         setScreen(`<div class="topbar"><span class="chip"><span class="coin"></span>${me.score ?? 0}</span><span class="spacer"></span><span class="chip">${me.rank ? ordinal(me.rank) + ' place' : ''}</span></div>
-          ${qpill(v)}<div class="banner">${banner}</div><div id="stage"></div><div class="footer"><div class="status">Here's the hot spot! Leaderboard next…</div></div>`);
+          ${qpill(v)}<div class="banner">${answerHtml(v)}${banner}</div><div id="stage"></div><div class="footer"><div class="status">Here's the hot spot! Leaderboard next…</div></div>`);
         ui.stage = new Stage(document.getElementById('stage'), v.question);
         ui.stage.showAnswer(v.reveal.targetsSvg, v.reveal.hot);
         ui.stage.setPins(revealPins(v, me.id));
@@ -414,7 +424,7 @@
     const presets = (name, vals, cur) => vals.map((n) => `<button data-p="${name}" data-v="${n}" class="${n === cur ? 'on' : ''}">${n}</button>`).join('');
     return `<div class="card settings"><h3>Game settings</h3>
       <div class="setting"><label>Questions <b id="cv">${s.count}</b></label><input type="range" min="5" max="30" value="${s.count}" id="count"><div class="presets">${presets('count', [5, 10, 15, 20, 30], s.count)}</div></div>
-      <div class="setting"><label>Seconds per question <b id="sv">${s.seconds}s</b></label><input type="range" min="5" max="120" value="${s.seconds}" id="seconds"><div class="presets">${presets('seconds', [10, 15, 20, 30, 45, 60], s.seconds)}</div></div>
+      <div class="setting"><label>Seconds per question <b id="sv">${s.seconds}s</b></label><input type="range" min="5" max="120" value="${s.seconds}" id="seconds"><div class="presets">${presets('seconds', [5, 10, 15, 20, 30, 45, 60], s.seconds)}</div></div>
       <div class="muted" style="font-size:13px;font-weight:700;margin:-6px 0 14px">Players can drop as many pins as they like until time runs out. Each pin shows how hot or cold it is, and their best pin counts. The round ends early only if everyone hits 100°.</div>
       <div class="setting"><label>Topics</label><div class="cats">${v.categories.map((c) => `<label class="cat"><input type="checkbox" value="${c.id}" ${s.cats.includes(c.id) ? 'checked' : ''}><span>${esc(c.name)}<small>${esc(c.desc)}</small></span><span class="n">${v.catCounts[c.id] || 0}</span></label>`).join('')}</div></div>
     </div>`;
@@ -485,7 +495,7 @@
       },
       update(v) {
         document.getElementById('pc').textContent = `${v.players.length} / ${v.maxPlayers} players${v.players.length ? ' · tap × to remove someone' : ' · waiting for players…'}`;
-        document.getElementById('pl').innerHTML = v.players.map((p) => `<span class="pchip${p.connected ? '' : ' off'}">${esc(p.name)}<button data-kick="${p.id}" aria-label="Remove ${esc(p.name)}">×</button></span>`).join('');
+        document.getElementById('pl').innerHTML = v.players.map((p) => `<span class="pchip${p.connected ? '' : ' off'}">${av(p.avatar)}${esc(p.name)}<button data-kick="${p.id}" aria-label="Remove ${esc(p.name)}">×</button></span>`).join('');
         for (const b of document.querySelectorAll('[data-kick]')) b.onclick = () => socket.emit('host:kick', b.dataset.kick);
         document.getElementById('start').disabled = !v.players.length;
       },
@@ -512,7 +522,7 @@
     reveal: {
       build(v) {
         const res = v.reveal.results.map((r, i) => rowHtml({ ...r, rank: i + 1, score: r.points, gained: 0 }, { temp: r.temp, showGain: false, delay: i * 60 })).join('');
-        setScreen(`<div class="topbar">${playersButton(v)}<span class="spacer"></span><span class="chip">PIN ${v.code}</span></div>${qpill(v)}
+        setScreen(`<div class="topbar">${playersButton(v)}<span class="spacer"></span><span class="chip">PIN ${v.code}</span></div>${qpill(v)}<div class="banner answer-only">${answerHtml(v)}</div>
           <div class="reveal-wrap"><div id="stage"></div><div class="reveal-side"><div class="white-text">Points this round</div>${res}</div></div>
           <div class="hostbar"><span class="grow">Answer revealed</span><button class="btn green" id="next">Leaderboard →</button></div>`);
         ui.stage = new Stage(document.getElementById('stage'), v.question);

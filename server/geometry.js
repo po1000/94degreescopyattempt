@@ -50,6 +50,10 @@ function shapeDistance(shape, x, y) {
       if (x < shape.x0) return shape.x0 - x;
       if (x > shape.x1) return x - shape.x1;
       return 0;
+    case 'yband': // only vertical distance counts (e.g. notes on a music staff)
+      if (y < shape.y0) return shape.y0 - y;
+      if (y > shape.y1) return y - shape.y1;
+      return 0;
     default:
       throw new Error('unknown shape ' + shape.type);
   }
@@ -70,11 +74,21 @@ function temperature(distance, size) {
   return Math.max(0, Math.min(99, Math.round(99 * Math.pow(1 - x, 1.8))));
 }
 
-// Points for one pin: closeness matters most (squared), speed scales it from 100% down to 50%.
-function pinPoints(temp, elapsedMs, limitMs) {
-  const accuracy = temp / 100;
-  const speed = 1 - 0.5 * Math.max(0, Math.min(1, elapsedMs / limitMs));
-  return Math.round(1000 * accuracy * accuracy * speed);
+// Points for a whole round, from all of a player's pins ({ temp, t } with t = ms since the start).
+// Finding the answer (100 degrees) always beats not finding it:
+//   found it       -> 600..1000 points, depending on how quickly they first reached 100 degrees
+//   didn't find it -> up to ~540 points for their hottest pin, a little less the later it came
+function roundScore(pins, limitMs) {
+  const frac = (t) => Math.max(0, Math.min(1, t / limitMs));
+  let firstHit = null;
+  for (const p of pins) if (p.temp === 100 && (!firstHit || p.t < firstHit.t)) firstHit = p;
+  if (firstHit) return { points: Math.round(600 + 400 * (1 - frac(firstHit.t))), pin: firstHit };
+  let best = null, bestPts = 0;
+  for (const p of pins) {
+    const pts = Math.round(550 * (p.temp / 100) ** 2 * (1 - 0.3 * frac(p.t)));
+    if (!best || pts > bestPts) { best = p; bestPts = pts; }
+  }
+  return { points: bestPts, pin: best };
 }
 
 // A point well inside a ring (coarse "pole of inaccessibility"), for placing the answer marker.
@@ -114,7 +128,8 @@ function shapeCenter(shape) {
     case 'poly': return interiorPoint(shape.rings);
     case 'circle':
     case 'ellipse': return [shape.cx, shape.cy];
-    case 'xband': return [(shape.x0 + shape.x1) / 2, (shape.y0 + shape.y1) / 2];
+    case 'xband':
+    case 'yband': return [(shape.x0 + shape.x1) / 2, (shape.y0 + shape.y1) / 2];
   }
 }
 
@@ -129,8 +144,9 @@ function shapeSvg(shape) {
     case 'ellipse':
       return `<ellipse cx="${r1(shape.cx)}" cy="${r1(shape.cy)}" rx="${r1(shape.rx)}" ry="${r1(shape.ry)}"/>`;
     case 'xband':
-      return `<rect x="${r1(shape.x0)}" y="${r1(shape.y0)}" width="${r1(Math.max(2, shape.x1 - shape.x0))}" height="${r1(shape.y1 - shape.y0)}"/>`;
+    case 'yband':
+      return `<rect x="${r1(shape.x0)}" y="${r1(shape.y0)}" width="${r1(Math.max(2, shape.x1 - shape.x0))}" height="${r1(Math.max(2, shape.y1 - shape.y0))}"/>`;
   }
 }
 
-module.exports = { targetDistance, temperature, pinPoints, shapeCenter, shapeSvg, pointInRings };
+module.exports = { targetDistance, temperature, roundScore, shapeCenter, shapeSvg, pointInRings };

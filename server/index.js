@@ -77,10 +77,10 @@ io.on('connection', (socket) => {
     ack(cb)({ ok: true });
   });
 
-  socket.on('player:join', ({ code, name } = {}, cb) => {
+  socket.on('player:join', ({ code, name, avatar } = {}, cb) => {
     const g = games.get(String(code || '').trim());
     if (!g) return ack(cb)({ error: 'No game with that PIN. Check the code and try again.' });
-    const r = g.join(name, socket);
+    const r = g.join(name, socket, avatar);
     if (r.error) return ack(cb)(r);
     socket.data.game = { code: g.code, role: 'player', token: r.token };
     socket.join(g.code);
@@ -101,6 +101,7 @@ io.on('connection', (socket) => {
     ack(cb)({ ok: true });
   });
 
+  socket.on('player:avatar', asPlayer((g, tok, avatar) => g.setAvatar(tok, avatar)));
   socket.on('player:pin', asPlayer((g, tok, { x, y } = {}, cb) => ack(cb)(g.pin(tok, Number(x), Number(y)))));
   socket.on('player:leave', asPlayer((g, tok) => { g.leave(tok); socket.leave(g.code); socket.data.game = null; }));
 
