@@ -31,16 +31,14 @@
   }
 
   /* ------------------------------------------------------ heat colours -- */
-  // Cold (blue) -> cyan -> green -> yellow (~45) -> orange -> red (hot, 85+), interpolated by hue.
+  // Fixed heat bands: blue when cold, then yellow -> orange -> red as you get closer.
+  const HEAT = [[20, '#23A1F0'], [35, '#FFCC41'], [46, '#F79931'], [69, '#EF6621'], [85, '#E73310'], [100, '#DF0000']];
   function tempColor(t) {
-    if (t == null) return '#5fc35a';
-    const hue = t < 45 ? 215 - 165 * (t / 45) : 50 - 50 * Math.min(1, (t - 45) / 40);
-    const light = t >= 85 ? 47 : 52;
-    return `hsl(${Math.round(hue)}, 82%, ${light}%)`;
+    if (t == null || t < 0) return '#2b2233'; // pin still waiting for its temperature
+    return HEAT.find(([max]) => t <= max)[1];
   }
   const PIN_PATH = 'M22 54C22 54 3 34 3 21a19 19 0 0 1 38 0c0 13-19 33-19 33z';
   const pinMarkup = (temp, text) => `<div class="head"><svg viewBox="0 0 44 56"><path d="${PIN_PATH}" fill="${tempColor(temp)}" stroke="#fff" stroke-width="3"/></svg><span>${esc(text)}</span></div>`;
-  const CHECK = '<svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const LOGO = `<svg viewBox="0 0 44 56"><path d="${PIN_PATH}" fill="#e5442c" stroke="#fff" stroke-width="3"/><circle cx="22" cy="21" r="7" fill="#fff"/></svg>`;
 
   /* ------------------------------------------------------------ scenes -- */
@@ -340,28 +338,27 @@
         setScreen(`<div class="topbar"><span class="chip"><span class="coin"></span><span id="score">${v.me ? v.me.score : 0}</span></span><span class="spacer"></span><span class="timeleft" id="tl"></span></div>
           ${qpill(v)}${timerHtml}<div id="stage"></div>
           <div class="footer"><div class="thermo"><div class="tube"><div class="fill" id="tf"></div></div><div class="deg" id="td">–</div></div>
-          <div class="pinsleft" id="pinsleft"></div><button class="lockbtn" id="lock" aria-label="Lock in answer" disabled>${CHECK}</button></div>`);
+          <div class="status" id="status"></div></div>`);
         ui.timer = $app.querySelector('.timerbar');
         ui.timeLeft = document.getElementById('tl');
         ui.stage = new Stage(document.getElementById('stage'), v.question, { interactive: true, onTap: dropPin });
-        document.getElementById('lock').onclick = () => socket.emit('player:lock');
       },
       update(v) {
         const me = v.me;
         if (!me) return;
-        const pins = me.pins.map((p) => ({ ...p }));
+        // Older pins shrink so the latest one stands out.
+        const pins = me.pins.map((p) => ({ ...p, small: true }));
         if (pending && pins.length === pending.base) pins.push({ x: pending.x, y: pending.y, temp: null });
+        if (pins.length) pins[pins.length - 1].small = false;
         ui.stage.setPins(pins);
         const best = me.pins.reduce((b, p) => Math.max(b, p.temp), -1);
         const tf = document.getElementById('tf');
         tf.style.height = best < 0 ? '0' : Math.max(6, best) + '%';
         tf.style.background = tempColor(best);
         document.getElementById('td').textContent = best < 0 ? '–' : best + '°';
-        const total = v.settings.pins;
-        const pl = document.getElementById('pinsleft');
-        pl.className = me.locked ? 'status' : 'pinsleft';
-        pl.innerHTML = me.locked ? 'Locked in! Waiting for the others…' : Array.from({ length: total }, (_, i) => `<i class="${i < total - me.pinsLeft ? 'used' : ''}"></i>`).join('');
-        document.getElementById('lock').disabled = me.locked || !me.pins.length;
+        document.getElementById('status').textContent = me.found
+          ? '🎯 You found it! Waiting for the clock…'
+          : me.pins.length ? `${me.pins.length} pin${me.pins.length === 1 ? '' : 's'} · keep tapping to get hotter!` : 'Tap the picture to drop a pin';
       },
     },
     reveal: {
@@ -400,7 +397,7 @@
 
   function dropPin(x, y) {
     const v = view;
-    if (!v || v.phase !== 'question' || !v.me || v.me.locked || pending || v.me.pinsLeft <= 0) return;
+    if (!v || v.phase !== 'question' || !v.me || v.me.found || pending) return;
     if (now() > v.endsAt) return;
     pending = { x, y, base: v.me.pins.length };
     PLAYER.question.update(v);
@@ -418,7 +415,7 @@
     return `<div class="card settings"><h3>Game settings</h3>
       <div class="setting"><label>Questions <b id="cv">${s.count}</b></label><input type="range" min="5" max="30" value="${s.count}" id="count"><div class="presets">${presets('count', [5, 10, 15, 20, 30], s.count)}</div></div>
       <div class="setting"><label>Seconds per question <b id="sv">${s.seconds}s</b></label><input type="range" min="5" max="120" value="${s.seconds}" id="seconds"><div class="presets">${presets('seconds', [10, 15, 20, 30, 45, 60], s.seconds)}</div></div>
-      <div class="setting"><label>Pins per question <b id="pv">${s.pins}</b></label><input type="range" min="1" max="5" value="${s.pins}" id="pins"><div class="muted" style="font-size:13px;font-weight:700">Each pin shows how hot or cold it is. The best pin counts.</div></div>
+      <div class="muted" style="font-size:13px;font-weight:700;margin:-6px 0 14px">Players can drop as many pins as they like until time runs out. Each pin shows how hot or cold it is, and their best pin counts. The round ends early only if everyone hits 100°.</div>
       <div class="setting"><label>Topics</label><div class="cats">${v.categories.map((c) => `<label class="cat"><input type="checkbox" value="${c.id}" ${s.cats.includes(c.id) ? 'checked' : ''}><span>${esc(c.name)}<small>${esc(c.desc)}</small></span><span class="n">${v.catCounts[c.id] || 0}</span></label>`).join('')}</div></div>
     </div>`;
   }
@@ -426,15 +423,14 @@
   function bindSettings() {
     const send = () => {
       const cats = [...$app.querySelectorAll('.cats input:checked')].map((i) => i.value);
-      socket.emit('host:settings', { count: +document.getElementById('count').value, seconds: +document.getElementById('seconds').value, pins: +document.getElementById('pins').value, cats });
+      socket.emit('host:settings', { count: +document.getElementById('count').value, seconds: +document.getElementById('seconds').value, cats });
     };
     const sync = () => {
       document.getElementById('cv').textContent = document.getElementById('count').value;
       document.getElementById('sv').textContent = document.getElementById('seconds').value + 's';
-      document.getElementById('pv').textContent = document.getElementById('pins').value;
       for (const b of $app.querySelectorAll('.presets button')) b.classList.toggle('on', document.getElementById(b.dataset.p).value === b.dataset.v);
     };
-    for (const id of ['count', 'seconds', 'pins']) {
+    for (const id of ['count', 'seconds']) {
       const el = document.getElementById(id);
       el.oninput = sync;
       el.onchange = send;
@@ -509,7 +505,7 @@
         bindPlayersButton();
       },
       update(v) {
-        document.getElementById('done').textContent = `${v.done ?? 0}/${v.players.length} done`;
+        document.getElementById('done').textContent = `🎯 ${v.done ?? 0}/${v.players.length} found it`;
         document.getElementById('plbtn').textContent = '👥 ' + v.players.length;
       },
     },

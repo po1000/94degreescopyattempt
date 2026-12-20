@@ -55,19 +55,26 @@ Notes:
 2. The host can remove anyone (× in the lobby, or the 👥 button during the game) and chooses:
    - **Questions:** 5–30
    - **Seconds per question:** 5–120
-   - **Pins per question:** 1–5. Each pin shows its temperature, and your best pin counts.
    - **Topics:** World maps, USA, Body & teeth, Science & numbers, History, Puzzles
-3. For each question: a 3-second intro, then everyone drops pins. Press ✓ to lock in early.
-   The round ends when time runs out or everyone is done.
+3. For each question: a 3-second intro, then everyone drops **as many pins as they like** until the
+   time runs out. Each pin shows how hot or cold it is, and your best pin counts. Once you hit 100°
+   you're done. The round only ends early if **every** player has hit 100°.
 4. **Reveal:** the correct area glows, with a 100° pin on it, and everyone's best pin is shown
    with their name. Then the **leaderboard**. The host clicks to move on.
 5. After the last question comes the **podium**. "Play again" keeps the same players.
 
 ### Scoring
 
-Each pin gets a temperature from 0° to 100°. 100° means you're on the answer.
+Each pin gets a temperature from 0° to 100° based on how far it is from the answer, measured
+across the picture. 100° means you're on it. Roughly: 5% of the picture away ≈ 87°,
+10% ≈ 77°, 20% ≈ 57°, 30% ≈ 39°, half the picture ≈ 14°.
+
+| Temperature | 0–20° | 21–35° | 36–46° | 47–69° | 70–85° | 86–100° |
+|---|---|---|---|---|---|---|
+| Pin colour | `#23A1F0` blue | `#FFCC41` | `#F79931` | `#EF6621` | `#E73310` | `#DF0000` red |
+
 Points for a pin = `1000 × (temperature/100)² × speed`, where speed goes from 100% (instant) down
-to 50% (at the buzzer). Your score for the question is your best pin, so up to 1000 points.
+to 50% (at the buzzer). Your score for the question is your best-scoring pin, so up to 1000 points.
 
 Players who disconnect (phone locks, page reloads) rejoin the game automatically.
 
@@ -80,8 +87,8 @@ Players who disconnect (phone locks, page reloads) rejoin the game automatically
   from their rules, so the answer can't drift from the picture.
 - `npm run check` checks that known capitals fall inside their country/state, and that every
   question's revealed answer really scores 100°.
-- `npm test` also plays a full game with 10 bots: PIN, kicking, the max-player limit,
-  duplicate names, reconnecting, scoring, leaderboard and podium.
+- `npm test` also checks the round-ending rule and plays a full game with 10 bots: PIN, kicking,
+  the max-player limit, duplicate names, unlimited pins, reconnecting, scoring, leaderboard and podium.
 
 ## Project layout
 

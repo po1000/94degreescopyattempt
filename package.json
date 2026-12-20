@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server/index.js",
     "check": "node scripts/check-answers.js",
-    "test": "node scripts/check-answers.js && node scripts/simulate.js"
+    "test": "node scripts/check-answers.js && node scripts/early-end.js && node scripts/simulate.js"
   },
   "repository": {
     "type": "git",

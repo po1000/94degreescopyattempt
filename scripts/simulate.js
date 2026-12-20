@@ -29,7 +29,7 @@ async function until(fn, ms = 15000) {
     const host = await client();
     const { code } = await emit(host, 'host:create');
     assert(/^\d{6}$/.test(code), '6-digit game PIN ' + code);
-    host.emit('host:settings', { count: 5, seconds: 5, pins: 2, cats: ['world', 'body', 'puzzles', 'science', 'history', 'usa'] });
+    host.emit('host:settings', { count: 5, seconds: 5, cats: ['world', 'body', 'puzzles', 'science', 'history', 'usa'] });
 
     assert((await emit(host, 'game:check', { code: '000000' })).error, 'wrong PIN rejected');
     const players = [];
@@ -53,7 +53,7 @@ async function until(fn, ms = 15000) {
     assert(true, 'host kicked Bot9 and they were told');
     assert((await emit(players[9], 'player:resume', { code, token: players[9].token })).error === 'kicked', 'kicked player cannot sneak back in');
     assert((await emit(dupe, 'player:join', { code, name: 'bot1' })).error, 'duplicate name refused');
-    assert(host.state.settings.count === 5 && host.state.settings.seconds === 5 && host.state.settings.pins === 2, 'settings applied');
+    assert(host.state.settings.count === 5 && host.state.settings.seconds === 5 && host.state.settings.pins === undefined, 'settings applied (no pin limit setting)');
     host.emit('host:settings', { count: 99, seconds: 1 });
     await wait(100);
     assert(host.state.settings.count === 30 && host.state.settings.seconds === 5, 'settings clamped to 5–30 questions, ≥5 s');
@@ -66,16 +66,22 @@ async function until(fn, ms = 15000) {
       await until(() => host.state.phase === 'question' && host.state.qIndex === q);
       const v = host.state;
       assert(active.every((p) => p.state.question && p.state.question.sceneId === v.question.sceneId), `Q${q + 1} everyone sees the same picture: "${v.question.label}"`);
-      // first 4 bots pin twice quickly, the rest once, Bot8 never pins
+      // Bot8 never pins; the others drop one pin each, Bot0 keeps going (no pin limit)
       for (const [i, p] of active.entries()) {
         if (i === 8) continue;
-        const x = Math.random() * v.question.w, y = Math.random() * v.question.h;
-        const a = await emit(p, 'player:pin', { x, y });
+        const a = await emit(p, 'player:pin', { x: Math.random() * v.question.w, y: Math.random() * v.question.h });
         assert(a.temp >= 0 && a.temp <= 100, `Bot${i} pin → ${a.temp}°`);
-        if (i < 4) await emit(p, 'player:pin', { x: x + 5, y: y + 5 });
       }
-      const third = await emit(active[0], 'player:pin', { x: 1, y: 1 });
-      assert(third.error, 'cannot exceed pins-per-question');
+      let extra = 0;
+      for (let k = 0; k < 6; k++) {
+        await wait(110);
+        const a = await emit(active[0], 'player:pin', { x: Math.random() * v.question.w, y: Math.random() * v.question.h });
+        if (a.temp != null || a.error === 'already found') extra++;
+      }
+      assert(extra === 6, 'unlimited pins: Bot0 dropped 6 more');
+      const spamA = emit(active[2], 'player:pin', { x: 2, y: 2 }), spamB = emit(active[2], 'player:pin', { x: 3, y: 3 });
+      assert((await spamB).error === 'slow down' || (await spamA).error === 'slow down', 'machine-gun tapping is throttled');
+      assert(host.state.phase === 'question', 'round keeps going while time is left and not everyone has 100°');
       if (q === 1) {
         // simulate a phone dropping its connection mid-question and coming back
         active[3].disconnect();

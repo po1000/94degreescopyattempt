@@ -23,7 +23,8 @@ const CATEGORIES = [
   { id: 'puzzles', name: 'Puzzles', desc: 'Clocks, shapes, piano, chess' },
 ];
 
-// Each bank entry: { cat, make(seed) -> { label, sub, sceneId, targets, scale, temp? } }
+// Each bank entry: { cat, make(seed) -> { label, sub, sceneId, targets, scale } }
+// `scale` is the size of the picture (its diagonal, or the line length for number lines).
 const bank = [];
 const fixed = (cat, q) => bank.push({ cat, make: () => q });
 
@@ -44,7 +45,7 @@ const MAP_CONTENT = {
     ],
   },
   europe: {
-    title: 'Europe',
+    title: 'Map of Europe',
     regions: ['Spain', 'France', 'Germany', 'Italy', 'Poland', 'Ukraine', 'Sweden', 'Romania', 'Greece', 'Portugal',
       'Austria', 'Czechia', 'Hungary', 'Ireland', 'Finland', 'Belarus', 'Bulgaria', 'Netherlands', 'Switzerland',
       'Serbia', 'Croatia', 'Belgium', 'Denmark', 'Norway', 'Lithuania', 'Latvia', 'Estonia', 'Slovakia', 'United Kingdom'],
@@ -59,7 +60,7 @@ const MAP_CONTENT = {
     ],
   },
   africa: {
-    title: 'Africa',
+    title: 'Map of Africa',
     regions: ['Nigeria', 'Egypt', 'Kenya', 'South Africa', 'Madagascar', 'Ethiopia', 'Morocco', 'Algeria',
       'Dem. Rep. Congo', 'Ghana', 'Tanzania', 'Angola', 'Libya', 'Sudan', 'Namibia', 'Mali', 'Chad', 'Zambia',
       'Cameroon', 'Niger', 'Uganda', 'Botswana', 'Mozambique', 'Zimbabwe'],
@@ -71,7 +72,7 @@ const MAP_CONTENT = {
     ],
   },
   asia: {
-    title: 'Asia',
+    title: 'Map of Asia',
     regions: ['China', 'India', 'Japan', 'Mongolia', 'Thailand', 'Vietnam', 'Pakistan', 'Afghanistan', 'Iran',
       'Saudi Arabia', 'Kazakhstan', 'Indonesia', 'Philippines', 'South Korea', 'Myanmar', 'Nepal', 'Iraq',
       'Malaysia', 'Bangladesh', 'Sri Lanka', 'North Korea', 'Laos', 'Cambodia', 'Uzbekistan', 'Oman', 'Yemen', 'Turkmenistan'],
@@ -85,7 +86,7 @@ const MAP_CONTENT = {
     ],
   },
   southamerica: {
-    title: 'South America',
+    title: 'Map of South America',
     regions: ['Brazil', 'Argentina', 'Chile', 'Peru', 'Colombia', 'Venezuela', 'Bolivia', 'Ecuador', 'Paraguay',
       'Uruguay', 'Guyana', 'Suriname'],
     points: [
@@ -96,12 +97,12 @@ const MAP_CONTENT = {
     ],
   },
   usa: {
-    title: 'USA',
+    title: 'Map of the USA',
     regions: ['Texas', 'California', 'Florida', 'Alaska', 'Ohio', 'Colorado', 'Nevada', 'Michigan', 'Georgia',
       'Tennessee', 'Arizona', 'Montana', 'Kentucky', 'Utah', 'Oregon', 'Missouri', 'New York', 'Pennsylvania',
       'Washington', 'Louisiana', 'Kansas', 'Iowa', 'Wisconsin', 'Virginia', 'Oklahoma', 'Alabama', 'Minnesota',
       'Illinois', 'Idaho', 'Nebraska', 'Wyoming', 'North Carolina', 'South Dakota', 'Arkansas', 'Maine', 'New Mexico'],
-    names: { Washington: 'Washington (state)', Georgia: 'Georgia (state)' },
+    names: { Washington: 'Washington state', Georgia: 'the US state of Georgia' },
     points: [
       ['Chicago', -87.6298, 41.8781], ['Las Vegas', -115.1398, 36.1699], ['Seattle', -122.3321, 47.6062],
       ['Miami', -80.1918, 25.7617], ['Washington, D.C.', -77.0369, 38.9072], ['Denver', -104.9903, 39.7392],
@@ -114,6 +115,13 @@ const MAP_CONTENT = {
   },
 };
 
+// Plain-English question for a place name.
+const PLURAL = new Set(['The Pyramids of Giza', 'Victoria Falls', 'Iguazu Falls']);
+function whereIs(name) {
+  const n = name.startsWith('The ') ? 'the ' + name.slice(4) : name;
+  return `Where ${PLURAL.has(name) ? 'are' : 'is'} ${n}?`;
+}
+
 function addMapQuestions() {
   const views = getMapViews();
   for (const [key, content] of Object.entries(MAP_CONTENT)) {
@@ -125,16 +133,16 @@ function addMapQuestions() {
       const rings = v.regions[name];
       if (!rings || !rings.length) throw new Error(`Missing region ${name} on ${key}`);
       fixed(cat, {
-        label: (content.names && content.names[name]) || name, sub: content.title, sceneId: v.id,
-        targets: [{ type: 'poly', rings }], scale: d * 0.2,
+        label: whereIs((content.names && content.names[name]) || name), sub: content.title, sceneId: v.id,
+        targets: [{ type: 'poly', rings }], scale: d,
       });
     }
     for (const [name, lon, lat] of content.points) {
       const p = v.project(lon, lat);
       if (!p || p[0] < 0 || p[1] < 0 || p[0] > v.w || p[1] > v.h) throw new Error(`Point ${name} off map ${key}`);
       fixed(cat, {
-        label: name, sub: content.title, sceneId: v.id,
-        targets: [{ type: 'circle', cx: p[0], cy: p[1], r: d * 0.012 }], scale: d * 0.2,
+        label: whereIs(name), sub: content.title, sceneId: v.id,
+        targets: [{ type: 'circle', cx: p[0], cy: p[1], r: d * 0.012 }], scale: d,
       });
     }
   }
@@ -144,26 +152,28 @@ function addMapQuestions() {
 function addBodyQuestions() {
   const body = D.bodyScene();
   registerScene('body', body);
-  const sub = 'Human body · facing you';
+  const sub = 'The body is facing you, so their left is on your right';
   const list = [
-    ['Heart', 'heart'], ['Liver', 'liver'], ['Stomach', 'stomach'], ['Appendix', 'appendix'], ['Spleen', 'spleen'],
-    ['Pancreas', 'pancreas'], ['Gallbladder', 'gallbladder'], ['A kidney', 'kidneys'], ['Bladder', 'bladder'],
-    ['Thyroid gland', 'thyroid'], ['Left kneecap', 'leftKneecap'], ['Right elbow', 'rightElbow'],
-    ['Left wrist', 'leftWrist'], ['Right collarbone', 'rightCollarbone'], ['Brain', 'brain'],
+    ['Where is the heart?', 'heart'], ['Where is the liver?', 'liver'], ['Where is the stomach?', 'stomach'],
+    ['Where is the appendix?', 'appendix'], ['Where is the spleen?', 'spleen'], ['Where is the pancreas?', 'pancreas'],
+    ['Where is the gallbladder?', 'gallbladder'], ['Where are the kidneys?', 'kidneys'], ['Where is the bladder?', 'bladder'],
+    ['Where is the thyroid gland?', 'thyroid'], ['Where is their left kneecap?', 'leftKneecap'],
+    ['Where is their right elbow?', 'rightElbow'], ['Where is their left wrist?', 'leftWrist'],
+    ['Where is their right collarbone?', 'rightCollarbone'], ['Where is the brain?', 'brain'],
   ];
   for (const [label, key] of list) {
-    fixed('body', { label, sub, sceneId: 'body', targets: D.BODY_TARGETS[key], scale: diag(body) * 0.18 });
+    fixed('body', { label, sub, sceneId: 'body', targets: D.BODY_TARGETS[key], scale: diag(body) });
   }
 
   const teeth = D.teethScene();
   registerScene('teeth', teeth);
   const tlist = [
-    ['Central incisor', 'central'], ['Lateral incisor', 'lateral'], ['Canine', 'canine'],
-    ['First premolar', 'pm1'], ['Second premolar', 'pm2'], ['First molar', 'm1'], ['Second molar', 'm2'],
-    ['Wisdom tooth (third molar)', 'm3'],
+    ['Find a central incisor', 'central'], ['Find a lateral incisor', 'lateral'], ['Find a canine tooth', 'canine'],
+    ['Find a first premolar', 'pm1'], ['Find a second premolar', 'pm2'], ['Find a first molar', 'm1'],
+    ['Find a second molar', 'm2'], ['Find a wisdom tooth (third molar)', 'm3'],
   ];
   for (const [label, key] of tlist) {
-    fixed('body', { label, sub: 'Upper teeth · either side', sceneId: 'teeth', targets: teeth.regions[key], scale: diag(teeth) * 0.15 });
+    fixed('body', { label, sub: 'Upper teeth, front teeth at the top · either side counts', sceneId: 'teeth', targets: teeth.regions[key], scale: diag(teeth) });
   }
 }
 
@@ -171,67 +181,72 @@ function addScienceQuestions() {
   const pt = D.periodicScene();
   registerScene('periodic', pt);
   const elements = [
-    ['Hydrogen', 'H', 1], ['Helium', 'He', 2], ['Carbon', 'C', 6], ['Oxygen', 'O', 8], ['Neon', 'Ne', 10],
-    ['Sodium', 'Na', 11], ['Chlorine', 'Cl', 17], ['Potassium', 'K', 19], ['Calcium', 'Ca', 20], ['Iron', 'Fe', 26],
-    ['Copper', 'Cu', 29], ['Silver', 'Ag', 47], ['Tin', 'Sn', 50], ['Iodine', 'I', 53], ['Platinum', 'Pt', 78],
-    ['Gold', 'Au', 79], ['Mercury', 'Hg', 80], ['Lead', 'Pb', 82], ['Uranium', 'U', 92], ['Nitrogen', 'N', 7],
+    ['hydrogen', 'H', 1], ['helium', 'He', 2], ['carbon', 'C', 6], ['oxygen', 'O', 8], ['neon', 'Ne', 10],
+    ['sodium', 'Na', 11], ['chlorine', 'Cl', 17], ['potassium', 'K', 19], ['calcium', 'Ca', 20], ['iron', 'Fe', 26],
+    ['copper', 'Cu', 29], ['silver', 'Ag', 47], ['tin', 'Sn', 50], ['iodine', 'I', 53], ['platinum', 'Pt', 78],
+    ['gold', 'Au', 79], ['mercury', 'Hg', 80], ['lead', 'Pb', 82], ['uranium', 'U', 92], ['nitrogen', 'N', 7],
   ];
   for (const [name, sym, z] of elements) {
-    fixed('science', { label: `${name} (${sym})`, sub: 'Periodic table', sceneId: 'periodic', targets: D.elementTarget(z), scale: diag(pt) * 0.15 });
+    fixed('science', { label: `Where is ${name} (${sym})?`, sub: 'Periodic table', sceneId: 'periodic', targets: D.elementTarget(z), scale: diag(pt) });
   }
 
   const solar = D.solarScene();
   registerScene('solar', solar);
   for (const p of ['Mercury', 'Venus', 'Earth', 'Mars', 'Jupiter', 'Uranus', 'Neptune']) {
-    fixed('science', { label: p, sub: 'Solar system · not to scale', sceneId: 'solar', targets: solar.regions[p], scale: diag(solar) * 0.15 });
+    fixed('science', { label: `Which planet is ${p}?`, sub: 'The Sun is on the left · sizes not to scale', sceneId: 'solar', targets: solar.regions[p], scale: diag(solar) });
   }
 
+  const nl = 'Number line';
   const lines = [
-    ['\u03c0 (pi)', 'Number line', { min: 0, max: 5, step: 1 }, Math.PI],
-    ['\u221a2', 'Number line', { min: 0, max: 3, step: 1 }, Math.SQRT2],
-    ['e (Euler\u2019s number)', 'Number line', { min: 0, max: 5, step: 1 }, Math.E],
-    ['\u221a50', 'Number line', { min: 0, max: 10, step: 1 }, Math.sqrt(50)],
-    ['3/8', 'Number line', { min: 0, max: 1, step: 0.25 }, 3 / 8],
-    ['2/3', 'Number line', { min: 0, max: 1, step: 0.25 }, 2 / 3],
-    ['2\u00b9\u2070', 'Number line', { min: 0, max: 2000, step: 250 }, 1024],
-    ['15% of 80', 'Number line', { min: 0, max: 20, step: 5 }, 12],
-    ['\u22127 + 4.5', 'Number line', { min: -5, max: 5, step: 1 }, -2.5],
-    ['17 \u00d7 3', 'Number line', { min: 0, max: 100, step: 10 }, 51],
-    ['Water boils at sea level', 'Temperature in \u00b0F', { min: 0, max: 300, step: 50, unit: '\u00b0' }, 212],
-    ['Water freezes', 'Temperature in \u00b0F', { min: 0, max: 100, step: 10, unit: '\u00b0' }, 32],
-    ['Normal human body temperature', 'Temperature in \u00b0C', { min: 30, max: 45, step: 5, unit: '\u00b0' }, 37],
-    ['Absolute zero', 'Temperature in \u00b0C', { min: -400, max: 100, step: 100, unit: '\u00b0' }, -273.15],
-    ['Speed of sound in air (20 \u00b0C)', 'Metres per second', { min: 0, max: 1000, step: 100 }, 343],
-    ['Average Earth\u2013Sun distance', 'Millions of km', { min: 0, max: 300, step: 50 }, 149.6],
-    ['Bones in the adult human body', 'Count', { min: 0, max: 400, step: 50 }, 206],
-    ['Height of Mount Everest', 'Metres', { min: 0, max: 12000, step: 1000 }, 8849],
-    ['Atomic number of gold', 'Number line', { min: 0, max: 120, step: 10 }, 79],
-    ['Water boils at sea level', 'Temperature in kelvin', { min: 0, max: 500, step: 100 }, 373.15],
+    ['Where is \u03c0 (pi)?', nl, { min: 0, max: 5, step: 1 }, Math.PI],
+    ['Where is \u221a2?', nl, { min: 0, max: 3, step: 1 }, Math.SQRT2],
+    ['Where is e (Euler\u2019s number)?', nl, { min: 0, max: 5, step: 1 }, Math.E],
+    ['Where is \u221a50?', nl, { min: 0, max: 10, step: 1 }, Math.sqrt(50)],
+    ['Where is 3/8?', nl, { min: 0, max: 1, step: 0.25 }, 3 / 8],
+    ['Where is 2/3?', nl, { min: 0, max: 1, step: 0.25 }, 2 / 3],
+    ['Where is 2\u00b9\u2070?', nl, { min: 0, max: 2000, step: 250 }, 1024],
+    ['Where is 15% of 80?', nl, { min: 0, max: 20, step: 5 }, 12],
+    ['Where is \u22127 + 4.5?', nl, { min: -5, max: 5, step: 1 }, -2.5],
+    ['Where is 17 \u00d7 3?', nl, { min: 0, max: 100, step: 10 }, 51],
+    ['At what temperature does water boil at sea level?', 'Scale in \u00b0F (Fahrenheit)', { min: 0, max: 300, step: 50, unit: '\u00b0' }, 212],
+    ['At what temperature does water freeze?', 'Scale in \u00b0F (Fahrenheit)', { min: 0, max: 100, step: 10, unit: '\u00b0' }, 32],
+    ['What is normal human body temperature?', 'Scale in \u00b0C (Celsius)', { min: 30, max: 45, step: 5, unit: '\u00b0' }, 37],
+    ['Where is absolute zero?', 'Scale in \u00b0C (Celsius)', { min: -400, max: 100, step: 100, unit: '\u00b0' }, -273.15],
+    ['How fast does sound travel through air at 20 \u00b0C?', 'Scale in metres per second', { min: 0, max: 1000, step: 100 }, 343],
+    ['How far is Earth from the Sun, on average?', 'Scale in millions of km', { min: 0, max: 300, step: 50 }, 149.6],
+    ['How many bones are in the adult human body?', 'Number line', { min: 0, max: 400, step: 50 }, 206],
+    ['How tall is Mount Everest?', 'Scale in metres', { min: 0, max: 12000, step: 1000 }, 8849],
+    ['What is the atomic number of gold?', 'Number line', { min: 0, max: 120, step: 10 }, 79],
+    ['At what temperature does water boil, in kelvin?', 'Scale in kelvin (K)', { min: 0, max: 500, step: 100 }, 373.15],
   ];
   lines.forEach(([label, sub, spec, value], i) => {
     const sc = D.lineScene(spec);
     const id = 'line-s' + i;
     registerScene(id, sc);
-    fixed('science', { label, sub, sceneId: id, targets: D.lineTarget(sc.X, value), scale: 860 * 0.15 });
+    fixed('science', { label, sub, sceneId: id, targets: D.lineTarget(sc.X, value), scale: 860 });
   });
 }
 
 function addHistoryQuestions() {
   const eras = [
     [{ min: 1000, max: 2000, step: 100 }, [
-      ['Battle of Hastings', 1066], ['Magna Carta is sealed', 1215], ['Fall of Constantinople', 1453],
-      ['Columbus reaches the Americas', 1492], ['Martin Luther\u2019s 95 Theses', 1517], ['William Shakespeare is born', 1564],
-      ['Defeat of the Spanish Armada', 1588], ['Great Fire of London', 1666], ['US Declaration of Independence', 1776],
-      ['Storming of the Bastille', 1789], ['Battle of Waterloo', 1815], ['Darwin publishes On the Origin of Species', 1859],
-      ['Abraham Lincoln is assassinated', 1865],
+      ['When was the Battle of Hastings?', 1066], ['When was Magna Carta sealed?', 1215],
+      ['When did Constantinople fall to the Ottomans?', 1453], ['When did Columbus first reach the Americas?', 1492],
+      ['When did Martin Luther publish his 95 Theses?', 1517], ['When was William Shakespeare born?', 1564],
+      ['When was the Spanish Armada defeated?', 1588], ['When was the Great Fire of London?', 1666],
+      ['When was the US Declaration of Independence adopted?', 1776], ['When was the Bastille stormed?', 1789],
+      ['When was the Battle of Waterloo?', 1815], ['When did Darwin publish On the Origin of Species?', 1859],
+      ['When was Abraham Lincoln assassinated?', 1865],
     ]],
     [{ min: 1900, max: 2020, step: 10 }, [
-      ['Wright brothers\u2019 first powered flight', 1903], ['The Titanic sinks', 1912], ['World War I begins', 1914],
-      ['Wall Street Crash', 1929], ['World War II ends', 1945], ['India gains independence', 1947],
-      ['Sputnik 1 is launched', 1957], ['JFK is assassinated', 1963], ['First Moon landing', 1969],
-      ['Chernobyl disaster', 1986], ['Fall of the Berlin Wall', 1989], ['Nelson Mandela is released', 1990],
-      ['Dissolution of the Soviet Union', 1991], ['Euro notes and coins enter circulation', 2002],
-      ['Facebook launches', 2004], ['First iPhone is released', 2007],
+      ['When did the Wright brothers make the first powered flight?', 1903], ['When did the Titanic sink?', 1912],
+      ['When did World War I begin?', 1914], ['When was the Wall Street Crash?', 1929],
+      ['When did World War II end?', 1945], ['When did India gain independence?', 1947],
+      ['When was Sputnik 1 launched?', 1957], ['When was JFK assassinated?', 1963],
+      ['When was the first Moon landing?', 1969], ['When was the Chernobyl disaster?', 1986],
+      ['When did the Berlin Wall fall?', 1989], ['When was Nelson Mandela released from prison?', 1990],
+      ['When did the Soviet Union break up?', 1991], ['When did euro notes and coins come into use?', 2002],
+      ['When did Facebook launch?', 2004], ['When was the first iPhone released?', 2007],
     ]],
   ];
   eras.forEach(([spec, events], e) => {
@@ -240,7 +255,7 @@ function addHistoryQuestions() {
     registerScene(id, sc);
     for (const [label, year] of events) {
       // Centre of the year, so anywhere inside that year counts.
-      fixed('history', { label, sub: 'Timeline \u00b7 year', sceneId: id, targets: D.lineTarget(sc.X, year + 0.5), scale: 860 * 0.15 });
+      fixed('history', { label, sub: 'Timeline \u00b7 tap the year', sceneId: id, targets: D.lineTarget(sc.X, year + 0.5), scale: 860 });
     }
   });
 }
@@ -248,19 +263,23 @@ function addHistoryQuestions() {
 function addPuzzleQuestions() {
   const piano = D.pianoScene();
   registerScene('piano', piano);
-  const notes = [['An F\u266f key', 'F#'], ['A B\u266d key', 'A#'], ['An E key', 'E'], ['A G key', 'G'],
-    ['A C\u266f key', 'C#'], ['An A key', 'A'], ['An E\u266d key', 'D#'], ['A B key', 'B']];
+  const notes = [['Find an F\u266f (F sharp) key', 'F#'], ['Find a B\u266d (B flat) key', 'A#'], ['Find an E key', 'E'],
+    ['Find a G key', 'G'], ['Find a C\u266f (C sharp) key', 'C#'], ['Find an A key', 'A'],
+    ['Find an E\u266d (E flat) key', 'D#'], ['Find a B key', 'B']];
   for (const [label, n] of notes) {
-    fixed('puzzles', { label, sub: 'Piano · any octave', sceneId: 'piano', targets: piano.regions[n], scale: diag(piano) * 0.15 });
+    fixed('puzzles', { label, sub: 'Piano keyboard \u00b7 any octave counts', sceneId: 'piano', targets: piano.regions[n], scale: diag(piano) });
   }
 
   const chess = D.chessScene();
   registerScene('chess', chess);
-  const sq = [['Square e4', ['e4']], ['Square g7', ['g7']], ['Square c3', ['c3']], ['Square h1', ['h1']],
-    ['Where the white king starts', ['e1']], ['Where the black queen starts', ['d8']],
-    ['Where a white knight starts', ['b1', 'g1']], ['Where a black bishop starts', ['c8', 'f8']]];
-  for (const [label, list] of sq) {
-    fixed('puzzles', { label, sub: 'Chessboard · white at the bottom', sceneId: 'chess', targets: list.map(D.squareTarget), scale: diag(chess) * 0.15 });
+  const coords = 'Chessboard \u00b7 columns a\u2013h go left to right, rows 1\u20138 go bottom to top';
+  const start = 'Chessboard \u00b7 white\u2019s pieces start on the bottom two rows';
+  const sq = [['Where is square e4?', ['e4'], coords], ['Where is square g7?', ['g7'], coords],
+    ['Where is square c3?', ['c3'], coords], ['Where is square h1?', ['h1'], coords],
+    ['Where does the white king start?', ['e1'], start], ['Where does the black queen start?', ['d8'], start],
+    ['Where does a white knight start?', ['b1', 'g1'], start], ['Where does a black bishop start?', ['c8', 'f8'], start]];
+  for (const [label, list, sub] of sq) {
+    fixed('puzzles', { label, sub, sceneId: 'chess', targets: list.map(D.squareTarget), scale: diag(chess) });
   }
 
   for (let i = 0; i < 4; i++) {
@@ -269,7 +288,7 @@ function addPuzzleQuestions() {
       make(seed) {
         const c = D.clockScene(seed);
         const id = registerScene('gen-' + crypto.randomBytes(6).toString('hex'), c.scene);
-        return { label: `The clock showing ${c.time}`, sub: 'Clocks', sceneId: id, targets: c.targets, scale: diag(c.scene) * 0.15, generated: true };
+        return { label: `Which clock shows ${c.time}?`, sub: 'Clocks', sceneId: id, targets: c.targets, scale: diag(c.scene), generated: true };
       },
     });
   }
@@ -279,7 +298,7 @@ function addPuzzleQuestions() {
       make(seed) {
         const s = D.shapesScene(kind, seed);
         const id = registerScene('gen-' + crypto.randomBytes(6).toString('hex'), s.scene);
-        return { label: s.label, sub: 'Odd one out', sceneId: id, targets: s.targets, scale: diag(s.scene) * 0.12, generated: true };
+        return { label: 'Find ' + s.label[0].toLowerCase() + s.label.slice(1), sub: 'Odd one out \u00b7 only one is different', sceneId: id, targets: s.targets, scale: diag(s.scene), generated: true };
       },
     });
   }

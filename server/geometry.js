@@ -62,10 +62,12 @@ function targetDistance(shapes, x, y) {
 }
 
 // Temperature in degrees, 0..100. 100 means the pin is on the answer.
-// `scale` is the distance (in scene units) at which the temperature has dropped to ~37.
-function temperature(distance, scale) {
+// `size` is the size of the picture. The temperature falls smoothly with distance and reaches 0
+// three-quarters of the way across the picture, e.g. ~13% of the picture away is about 70 degrees.
+function temperature(distance, size) {
   if (distance <= 0) return 100;
-  return Math.max(0, Math.min(99, Math.round(99 * Math.exp(-distance / scale))));
+  const x = Math.min(1, distance / (0.75 * size));
+  return Math.max(0, Math.min(99, Math.round(99 * Math.pow(1 - x, 1.8))));
 }
 
 // Points for one pin: closeness matters most (squared), speed scales it from 100% down to 50%.

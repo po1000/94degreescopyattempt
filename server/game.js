@@ -5,7 +5,9 @@ const Q = require('./questions');
 
 const MAX_PLAYERS = 10;
 const INTRO_MS = 3500;
-const LIMITS = { count: [5, 30], seconds: [5, 120], pins: [1, 5] };
+const LIMITS = { count: [5, 30], seconds: [5, 120] };
+const MAX_PINS = 300;      // per player per question, just to stop runaway scripts
+const MIN_PIN_GAP_MS = 100;
 const clamp = (v, [a, b], d) => (Number.isFinite(+v) ? Math.max(a, Math.min(b, Math.round(+v))) : d);
 
 const games = new Map();
@@ -30,7 +32,7 @@ class Game {
     this.hostToken = token();
     this.hostSockets = new Set();
     this.hostSeen = Date.now();
-    this.settings = { count: 10, seconds: 20, pins: 3, cats: Q.CATEGORIES.map((c) => c.id) };
+    this.settings = { count: 10, seconds: 20, cats: Q.CATEGORIES.map((c) => c.id) };
     this.players = new Map(); // token -> player
     this.banned = new Set();
     this.phase = 'lobby';
@@ -87,7 +89,6 @@ class Game {
     this.settings = {
       count: clamp(s.count, LIMITS.count, this.settings.count),
       seconds: clamp(s.seconds, LIMITS.seconds, this.settings.seconds),
-      pins: clamp(s.pins, LIMITS.pins, this.settings.pins),
       cats: cats.length ? cats : this.settings.cats,
     };
     this.broadcast();
@@ -110,7 +111,7 @@ class Game {
     this.reveal = null;
     this.phase = 'intro';
     this.introEnds = Date.now() + INTRO_MS;
-    for (const p of this.players.values()) p.round = { pins: [], locked: false, points: 0 };
+    for (const p of this.players.values()) p.round = { pins: [], found: false, points: 0, lastPin: 0 };
     this.setTimer(INTRO_MS, () => this.beginQuestion());
     this.broadcast();
   }
@@ -129,7 +130,10 @@ class Game {
     const now = Date.now();
     if (!p || this.phase !== 'question' || now > this.qEnd + 300) return { error: 'closed' };
     const r = p.round;
-    if (r.locked || r.pins.length >= this.settings.pins) return { error: 'no pins left' };
+    // Unlimited pins until the time runs out; once a player hits 100 degrees they're done.
+    if (r.found) return { error: 'already found' };
+    if (r.pins.length >= MAX_PINS || now - r.lastPin < MIN_PIN_GAP_MS) return { error: 'slow down' };
+    r.lastPin = now;
     const q = this.questions[this.qIndex];
     if (!Number.isFinite(x) || !Number.isFinite(y) || x < -20 || y < -20 || x > q.w + 20 || y > q.h + 20) return { error: 'bad pin' };
     const elapsed = Math.min(this.qLimit, now - this.qStart);
@@ -137,25 +141,18 @@ class Game {
     const pts = pinPoints(temp, elapsed, this.qLimit);
     r.pins.push({ x, y, temp, points: pts, t: elapsed });
     r.points = Math.max(r.points, pts);
-    if (r.pins.length >= this.settings.pins) r.locked = true;
+    if (temp === 100) r.found = true;
     this.touch();
     this.maybeEndRound();
     this.broadcast();
-    return { temp, pinsLeft: this.settings.pins - r.pins.length };
-  }
-
-  lock(tok) {
-    const p = this.players.get(tok);
-    if (!p || this.phase !== 'question' || !p.round.pins.length) return;
-    p.round.locked = true;
-    this.maybeEndRound();
-    this.broadcast();
+    return { temp };
   }
 
   maybeEndRound() {
     if (this.phase !== 'question') return;
     const active = [...this.players.values()].filter((p) => p.sockets.size);
-    if (active.length && active.every((p) => p.round.locked)) this.setTimer(700, () => this.endRound());
+    // Cut the round short only when every connected player has found the answer (100 degrees).
+    if (active.length && active.every((p) => p.round.found)) this.setTimer(900, () => this.endRound());
   }
 
   endRound() {
@@ -242,7 +239,7 @@ class Game {
       if (this.phase === 'question') {
         v.endsAt = this.qEnd;
         v.limit = this.qLimit;
-        v.done = [...this.players.values()].filter((p) => p.round && p.round.locked).length;
+        v.done = [...this.players.values()].filter((p) => p.round && p.round.found).length;
       }
     }
     if (this.phase === 'reveal') v.reveal = this.reveal;
@@ -257,8 +254,7 @@ class Game {
         v.me = {
           id: p.id, name: p.name, score: p.score, gained: p.gained, rank: rank ? rank.rank : null,
           pins: p.round ? p.round.pins.map(({ x, y, temp }) => ({ x, y, temp })) : [],
-          locked: p.round ? p.round.locked : false,
-          pinsLeft: p.round ? this.settings.pins - p.round.pins.length : this.settings.pins,
+          found: p.round ? p.round.found : false,
         };
       }
     }

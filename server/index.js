@@ -102,7 +102,6 @@ io.on('connection', (socket) => {
   });
 
   socket.on('player:pin', asPlayer((g, tok, { x, y } = {}, cb) => ack(cb)(g.pin(tok, Number(x), Number(y)))));
-  socket.on('player:lock', asPlayer((g, tok) => g.lock(tok)));
   socket.on('player:leave', asPlayer((g, tok) => { g.leave(tok); socket.leave(g.code); socket.data.game = null; }));
 
   socket.on('disconnect', () => {
