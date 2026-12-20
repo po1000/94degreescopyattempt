@@ -6,9 +6,13 @@ const compression = require('compression');
 const { Server } = require('socket.io');
 const Q = require('./questions');
 const { Game, games } = require('./game');
+const auth = require('./auth');
 
 const app = express();
+app.set('trust proxy', 1); // Railway and similar hosts sit behind an HTTPS proxy
 app.use(compression());
+app.get('/healthz', (req, res) => res.send('ok'));
+auth.install(app);
 const pub = path.join(__dirname, '..', 'public');
 app.use(express.static(pub, { index: false }));
 app.get(['/', '/host'], (req, res) => res.sendFile(path.join(pub, 'index.html')));
@@ -21,6 +25,7 @@ app.get('/api/scene/:id', (req, res) => {
 
 const server = http.createServer(app);
 const io = new Server(server, { pingInterval: 10000, pingTimeout: 20000 });
+io.use(auth.socketGuard);
 
 const ack = (fn) => (typeof fn === 'function' ? fn : () => {});
 
@@ -124,5 +129,6 @@ io.on('connection', (socket) => {
 const PORT = Number(process.env.PORT) || 3000;
 server.listen(PORT, () => {
   console.log(`Hot Spot is running on http://localhost:${PORT}`);
+  console.log(auth.enabled ? 'Password protection is ON (SITE_PASSWORD is set).' : 'Password protection is OFF (set SITE_PASSWORD to turn it on).');
   console.log(`Players join at http://<this-computer's-IP>:${PORT}  ·  Host at /host`);
 });

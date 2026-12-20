@@ -588,6 +588,9 @@
     }
   });
   socket.on('disconnect', () => toast('Connection lost — reconnecting…', 0));
+  socket.on('connect_error', (e) => {
+    if (e && e.message === 'password required') location.href = '/login?next=' + encodeURIComponent(location.pathname + location.search);
+  });
   socket.on('state', (v) => {
     clockOffset = v.serverNow - Date.now();
     view = v;

@@ -28,9 +28,25 @@ Then:
 
 - **Same Wi-Fi:** run `npm start` on your laptop, find its local IP address
   (e.g. `192.168.1.23`), and have everyone open `http://192.168.1.23:3000`.
-- **Over the internet:** deploy it to any Node host that supports WebSockets (Render, Railway,
-  Fly.io, a small VPS…). Build command `npm install`, start command `npm start`. The server reads
-  the `PORT` environment variable.
+- **Over the internet:** see [Put it online with a password](#put-it-online-with-a-password-railway) below.
+
+## Put it online with a password (Railway)
+
+1. On [railway.com](https://railway.com): **New Project → Deploy from GitHub repo**, and pick this
+   repository. If the code isn't on your main branch yet, choose the branch in the service's
+   **Settings → Source**.
+2. Open the service's **Variables** tab and add `SITE_PASSWORD` with the password you want.
+3. **Settings → Networking → Generate Domain** gives you a link like `https://something.up.railway.app`.
+4. Share the link and the password. Everyone types the password once, and their browser
+   remembers it for 30 days. Changing `SITE_PASSWORD` logs everybody out.
+
+Notes:
+- Keep it at **1 replica**. Games live in the server's memory, so redeploying or restarting ends any
+  game in progress.
+- Without `SITE_PASSWORD` the site is open to anyone with the link, which is fine on home Wi-Fi.
+- Free alternative: Render's free "Web Service" tier works the same way (build `npm install`,
+  start `npm start`, add `SITE_PASSWORD` under Environment). It goes to sleep after 15 idle minutes,
+  so the first visit then takes about a minute to wake up.
 
 ## How a game works
 
@@ -71,6 +87,7 @@ Players who disconnect (phone locks, page reloads) rejoin the game automatically
 
 ```
 server/index.js          web server + Socket.IO events
+server/auth.js           optional site password (SITE_PASSWORD)
 server/game.js           lobby, timers, scoring, leaderboard
 server/questions.js      the question bank (374 questions) and topic picker
 server/geometry.js       hot/cold distance + points
