@@ -107,7 +107,6 @@ const MAP_CONTENT = {
       'Tennessee', 'Arizona', 'Montana', 'Kentucky', 'Utah', 'Oregon', 'Missouri', 'New York', 'Pennsylvania',
       'Washington', 'Louisiana', 'Kansas', 'Iowa', 'Wisconsin', 'Virginia', 'Oklahoma', 'Alabama', 'Minnesota',
       'Illinois', 'Idaho', 'Nebraska', 'Wyoming', 'North Carolina', 'South Dakota', 'Arkansas', 'Maine', 'New Mexico'],
-    names: { Washington: 'Washington state', Georgia: 'the US state of Georgia' },
     points: [
       ['Chicago', -87.6298, 41.8781], ['Las Vegas', -115.1398, 36.1699], ['Seattle', -122.3321, 47.6062],
       ['Miami', -80.1918, 25.7617], ['Washington, D.C.', -77.0369, 38.9072], ['Denver', -104.9903, 39.7392],
@@ -120,12 +119,31 @@ const MAP_CONTENT = {
   },
 };
 
-// Plain-English question for a place name.
-const PLURAL = new Set(['The Pyramids of Giza', 'Victoria Falls', 'Iguazu Falls']);
-function whereIs(name) {
-  const n = name.startsWith('The ') ? 'the ' + name.slice(4) : name;
-  return `Where ${PLURAL.has(name) ? 'are' : 'is'} ${n}?`;
+// Map questions always say what kind of place you're looking for (country, US state, city, or
+// the kind of landmark), without giving away where it is.
+const WITH_THE = new Set(['Netherlands', 'United Kingdom', 'Philippines', 'Democratic Republic of the Congo']);
+const REGION_QUESTION = { Greenland: 'Where is the island of Greenland?' };
+const LANDMARK_QUESTION = {
+  'Mount Everest': 'Where is the peak of Mount Everest (a mountain)?',
+  'Mount Kilimanjaro': 'Where is the peak of Mount Kilimanjaro (a mountain)?',
+  'The Panama Canal': 'Where is the Panama Canal?',
+  'The Pyramids of Giza': 'Where are the Pyramids of Giza (ancient monuments)?',
+  'Victoria Falls': 'Where is Victoria Falls (a waterfall)?',
+  'Iguazu Falls': 'Where is Iguazu Falls (a waterfall)?',
+  'The Taj Mahal': 'Where is the Taj Mahal (a monument)?',
+  'Machu Picchu': 'Where is Machu Picchu (ancient ruins)?',
+  'Cape Horn': 'Where is Cape Horn (a headland)?',
+  'The Grand Canyon': 'Where is the Grand Canyon?',
+  'Mount Rushmore': 'Where is Mount Rushmore (a carved monument)?',
+  'Old Faithful (Yellowstone)': 'Where is Old Faithful (a geyser)?',
+};
+function regionQuestion(name, isState) {
+  if (REGION_QUESTION[name]) return REGION_QUESTION[name];
+  if (isState) return `Where is the US state of ${name}?`;
+  return `Where is the country of ${WITH_THE.has(name) ? 'the ' + name : name}?`;
 }
+const placeQuestion = (name) => LANDMARK_QUESTION[name] || `Where is the city of ${name}?`;
+const placeAnswer = (name) => (name === 'Old Faithful (Yellowstone)' ? 'Old Faithful (in Yellowstone)' : name);
 const ord = (n) => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || 'th');
 
 // A set of number-line / timeline questions sharing one category.
@@ -153,7 +171,7 @@ function addMapQuestions() {
       if (!rings || !rings.length) throw new Error(`Missing region ${name} on ${key}`);
       const shown = (content.names && content.names[name]) || name;
       fixed(cat, {
-        label: whereIs(shown), sub: content.title, sceneId: v.id,
+        label: regionQuestion(shown, key === 'usa'), sub: content.title, sceneId: v.id,
         targets: [{ type: 'poly', rings }], scale: d, answer: shown[0].toUpperCase() + shown.slice(1),
       });
     }
@@ -161,8 +179,8 @@ function addMapQuestions() {
       const p = v.project(lon, lat);
       if (!p || p[0] < 0 || p[1] < 0 || p[0] > v.w || p[1] > v.h) throw new Error(`Point ${name} off map ${key}`);
       fixed(cat, {
-        label: whereIs(name), sub: content.title, sceneId: v.id,
-        targets: [{ type: 'circle', cx: p[0], cy: p[1], r: d * 0.012 }], scale: d, answer: name,
+        label: placeQuestion(name), sub: content.title, sceneId: v.id,
+        targets: [{ type: 'circle', cx: p[0], cy: p[1], r: d * 0.012 }], scale: d, answer: placeAnswer(name),
       });
     }
   }
@@ -513,7 +531,8 @@ function pickQuestions(cats, n) {
   for (const entry of picked) {
     const q = entry.make(crypto.randomInt(2 ** 31));
     const s = scenes.get(q.sceneId);
-    out.push({ ...q, w: s.w, h: s.h });
+    const topic = CATEGORIES.find((c) => c.id === entry.cat);
+    out.push({ ...q, cat: entry.cat, topic: topic ? topic.name : '', w: s.w, h: s.h });
   }
   return out;
 }

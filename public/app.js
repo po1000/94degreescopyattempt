@@ -274,7 +274,9 @@
   }
 
   /* ------------------------------------------------------ shared pieces -- */
-  const qpill = (v) => `<div class="qpill"><div class="num">${v.qIndex + 1}/${v.total}</div><div class="label">${esc(v.question.label)}<small>${esc(v.question.sub || '')}</small></div></div>`;
+  // Topic name first, so it's always clear which ticked topic a question came from.
+  const subLine = (q) => [q.topic, q.sub].filter(Boolean).join(' \u00b7 ');
+  const qpill = (v) => `<div class="qpill"><div class="num">${v.qIndex + 1}/${v.total}</div><div class="label">${esc(v.question.label)}<small>${esc(subLine(v.question))}</small></div></div>`;
   const answerHtml = (v) => (v.reveal && v.reveal.answer ? `<div class="answer">Answer: <b>${esc(v.reveal.answer)}</b></div>` : '');
   const timerHtml = '<div class="timerbar"><div></div></div>';
 
@@ -287,7 +289,7 @@
 
   function introBuild(v) {
     loadScene(v.question.sceneId).catch(() => {});
-    setScreen(`<div class="center"><div class="intro-num">Question ${v.qIndex + 1} of ${v.total}</div><div class="intro-label">${esc(v.question.label)}</div>${v.question.sub ? `<div class="intro-sub">${esc(v.question.sub)}</div>` : ''}<div class="countdown" id="cd">3</div></div>`);
+    setScreen(`<div class="center"><div class="intro-num">Question ${v.qIndex + 1} of ${v.total}</div><div class="intro-label">${esc(v.question.label)}</div>${subLine(v.question) ? `<div class="intro-sub">${esc(subLine(v.question))}</div>` : ''}<div class="countdown" id="cd">3</div></div>`);
     ui.countdown = document.getElementById('cd');
   }
 

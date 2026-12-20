@@ -249,7 +249,7 @@ class Game {
     if (q && this.phase !== 'lobby' && this.phase !== 'podium') {
       v.qIndex = this.qIndex;
       v.total = this.questions.length;
-      v.question = { label: q.label, sub: q.sub, sceneId: q.sceneId, w: q.w, h: q.h };
+      v.question = { label: q.label, sub: q.sub, topic: q.topic, sceneId: q.sceneId, w: q.w, h: q.h };
       if (this.phase === 'intro') v.introEnds = this.introEnds;
       if (this.phase === 'question') {
         v.endsAt = this.qEnd;
