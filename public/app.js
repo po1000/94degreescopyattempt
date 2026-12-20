@@ -242,7 +242,8 @@
       : `<div style="font-weight:800;margin-bottom:10px">Game PIN <b style="color:var(--pink-deep)">${esc(s.code)}</b></div>${Avatar.editorHtml(myAvatar)}<input class="input" id="nick" maxlength="16" autocomplete="off" placeholder="Your name"><button class="btn full" id="go">OK, go!</button>`;
     setScreen(`<div class="center"><div class="logo">${LOGO}Hot Spot</div><div class="tagline">Drop the pin. Feel the heat.</div>
       ${s.notice ? `<div class="notice">${esc(s.notice)}</div>` : ''}<div class="card">${body}<div class="error" id="err">${esc(s.error)}</div></div>
-      ${s.step === 'pin' ? '<a class="link" href="/host">Host a game →</a>' : '<a class="link" href="#" id="back">← Different PIN</a>'}</div>`);
+      ${s.step === 'pin' ? '<a class="link" href="/host">Host a game →</a>' : '<a class="link" href="#" id="back">← Different PIN</a>'}${howToBtn}</div>`);
+    bindHowTo();
     const input = document.getElementById(s.step === 'pin' ? 'pin' : 'nick');
     const go = document.getElementById('go');
     if (s.step !== 'pin') Avatar.bind($app, () => myAvatar, saveAvatar);
@@ -468,6 +469,50 @@
     const b = document.getElementById('plbtn');
     if (b) b.onclick = () => { modalOpen = true; renderPlayersModal(); };
   }
+  // "How to play" popup, opened from the start screen and the host lobby.
+  function showHowTo() {
+    if (document.getElementById('howto')) return;
+    const pin = (t) => `<span class="hp"><svg viewBox="0 0 44 56"><path d="${PIN_PATH}" fill="${tempColor(t)}" stroke="#fff" stroke-width="3"/></svg><b>${t}°</b></span>`;
+    const m = document.createElement('div');
+    m.id = 'howto';
+    m.className = 'modal-bg';
+    m.innerHTML = `<div class="card howto" role="dialog" aria-modal="true" aria-labelledby="howto-title">
+      <h2 id="howto-title">How to play Hot Spot</h2>
+      <p>Everyone sees the same picture (a map, a body, a piano, a dartboard\u2026) and races to tap where the answer is. Every pin tells you how <b>hot</b> or <b>cold</b> you are.</p>
+
+      <h3>\ud83d\udcf1 Joining a game</h3>
+      <ol><li>Open this site on your phone or laptop.</li><li>Type the <b>Game PIN</b> shown on the host\u2019s screen and tap <b>Enter</b>.</li>
+      <li>Pick a name, build your wacky avatar, and tap <b>OK, go!</b> You can change your avatar until the game starts.</li></ol>
+
+      <h3>\ud83c\udfae Hosting a game</h3>
+      <ol><li>Tap <b>Host a game</b> and put your screen where everyone can see it.</li>
+      <li>Choose how many questions (5\u201330), how many seconds each, and which topics.</li>
+      <li>Wait for 1\u201310 players to join with your PIN, then tap <b>Start game</b>. You can remove players, and <b>\u2715 End game</b> stops it for everyone.</li></ol>
+
+      <h3>\ud83c\udf21\ufe0f An example round</h3>
+      <div class="howto-q">Where is the city of Paris?</div>
+      <div class="howto-pins">${pin(18)}${pin(31)}${pin(66)}${pin(88)}${pin(100)}</div>
+      <p class="muted-s">Sam taps Russia (18°, cold), then Spain (31°), Germany (66°), northern France (88°)\u2026 and then Paris: <b>100°, found it!</b> Drop as many pins as you like until time runs out. The closer you get, the hotter the colour.</p>
+      <div class="howto-scale">${[[0, '0\u201324°'], [30, '25\u201335°'], [45, '36\u201354°'], [60, '55\u201369°'], [80, '70\u201385°'], [95, '86\u2013100°']].map(([t, l]) => `<span style="background:${tempColor(t)}">${l}</span>`).join('')}</div>
+
+      <h3>\ud83c\udfc6 Points and winning</h3>
+      <ul><li><b>Hit 100°</b> and you score <b>600\u20131000 points</b>: the faster you found it, the more you get. Sam found Paris 6 seconds into a 20-second round: <b>880 points</b>.</li>
+      <li><b>Didn\u2019t find it?</b> Your hottest pin still scores, up to about 540. If Sam had stopped at 88° after 8 seconds, that\u2019s about <b>375 points</b>.</li>
+      <li>After each question you\u2019ll see the answer, a fun fact, and the leaderboard.</li>
+      <li>Most points after the last question wins. The top three take the podium! \ud83e\udd47\ud83e\udd48\ud83e\udd49</li></ul>
+      <button class="btn green full" id="howto-ok">Got it!</button></div>`;
+    document.body.appendChild(m);
+    const close = () => { m.remove(); document.removeEventListener('keydown', onKey); };
+    const onKey = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onKey);
+    m.addEventListener('click', (e) => { if (e.target === m) close(); });
+    document.getElementById('howto-ok').onclick = close;
+    document.getElementById('howto-ok').focus({ preventScroll: true }); // keyboard-ready, but start reading at the top
+    m.querySelector('.howto').scrollTop = 0;
+  }
+  const howToBtn = '<button class="btn white small howto-btn" id="howtobtn">\u2753 How to play</button>';
+  const bindHowTo = () => { const b = document.getElementById('howtobtn'); if (b) b.onclick = showHowTo; };
+
   function renderPlayersModal() {
     let m = document.getElementById('modal');
     if (!modalOpen) { if (m) m.remove(); return; }
@@ -512,9 +557,10 @@
             <div class="pinbox"><div class="url">Join at <b>${esc(url.replace(/^https?:\/\//, ''))}</b> with Game PIN:</div><div class="code">${v.code}</div></div>
             <div class="white-text" id="pc"></div><div class="players" id="pl"></div>
             <button class="btn green" id="start" style="font-size:22px;padding:16px 34px">Start game</button>
-            <button class="btn white small" id="newgame">🔄 New PIN</button>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;justify-content:center"><button class="btn white small" id="newgame">🔄 New PIN</button>${howToBtn}</div>
           </div>${hostSettingsHtml(v)}</div>`);
         bindSettings();
+        bindHowTo();
         document.getElementById('start').onclick = () => socket.emit('host:start', null, (r) => { if (r && r.error) toast(r.error); });
         document.getElementById('newgame').onclick = () => endGame(view && view.players.length ? 'Make a new PIN? Everyone in this lobby goes back to the join screen.' : null);
       },
