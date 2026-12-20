@@ -1,0 +1,606 @@
+(() => {
+  'use strict';
+  const $app = document.getElementById('app');
+  const isHost = location.pathname.replace(/\/+$/, '') === '/host';
+  const socket = io({ transports: ['websocket', 'polling'] });
+
+  let view = null;        // latest state from the server
+  let clockOffset = 0;    // server clock minus local clock
+  let renderedKey = '';
+  let ui = {};            // element handles for the current screen
+  let overlay = null;     // 'kicked' | 'ended'
+  let joinState = { step: 'pin', code: new URLSearchParams(location.search).get('pin') || '', error: '' };
+  let pending = null;     // pin waiting for the server's temperature
+  let modalOpen = false;
+  const now = () => Date.now() + clockOffset;
+
+  const store = {
+    get(k) { try { return JSON.parse(sessionStorage.getItem(k)); } catch { return null; } },
+    set(k, v) { sessionStorage.setItem(k, JSON.stringify(v)); },
+    del(k) { sessionStorage.removeItem(k); },
+  };
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const ordinal = (n) => { const t = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (t[(v - 20) % 10] || t[v] || t[0]); };
+
+  function toast(msg, ms = 2200) {
+    const t = document.getElementById('toast');
+    t.textContent = msg;
+    t.hidden = false;
+    clearTimeout(toast.t);
+    if (ms) toast.t = setTimeout(() => { t.hidden = true; }, ms);
+  }
+
+  /* ------------------------------------------------------ heat colours -- */
+  // Cold (blue) -> cyan -> green -> yellow (~45) -> orange -> red (hot, 85+), interpolated by hue.
+  function tempColor(t) {
+    if (t == null) return '#5fc35a';
+    const hue = t < 45 ? 215 - 165 * (t / 45) : 50 - 50 * Math.min(1, (t - 45) / 40);
+    const light = t >= 85 ? 47 : 52;
+    return `hsl(${Math.round(hue)}, 82%, ${light}%)`;
+  }
+  const PIN_PATH = 'M22 54C22 54 3 34 3 21a19 19 0 0 1 38 0c0 13-19 33-19 33z';
+  const pinMarkup = (temp, text) => `<div class="head"><svg viewBox="0 0 44 56"><path d="${PIN_PATH}" fill="${tempColor(temp)}" stroke="#fff" stroke-width="3"/></svg><span>${esc(text)}</span></div>`;
+  const CHECK = '<svg viewBox="0 0 24 24"><path d="M4 12.5l5 5L20 6.5" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const LOGO = `<svg viewBox="0 0 44 56"><path d="${PIN_PATH}" fill="#e5442c" stroke="#fff" stroke-width="3"/><circle cx="22" cy="21" r="7" fill="#fff"/></svg>`;
+
+  /* ------------------------------------------------------------ scenes -- */
+  const sceneCache = new Map();
+  function loadScene(id) {
+    if (!sceneCache.has(id)) {
+      const p = fetch('/api/scene/' + encodeURIComponent(id)).then((r) => { if (!r.ok) throw new Error('scene'); return r.json(); });
+      p.catch(() => sceneCache.delete(id));
+      sceneCache.set(id, p);
+    }
+    return sceneCache.get(id);
+  }
+
+  // The picture everyone looks at. Handles zoom/pan and keeps pins a fixed size on screen.
+  class Stage {
+    constructor(el, q, { interactive = false, onTap = null } = {}) {
+      this.el = el;
+      this.q = q;
+      this.onTap = onTap;
+      this.vb = { x: 0, y: 0, w: q.w, h: q.h };
+      this.pins = [];
+      el.classList.add('stage');
+      if (interactive) el.classList.add('interactive');
+      el.innerHTML = '<div class="loading">Loading…</div>';
+      this.pinsEl = document.createElement('div');
+      this.pinsEl.className = 'pins';
+      loadScene(q.sceneId).then((s) => {
+        if (!el.isConnected) return;
+        el.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet"><g class="scene">${s.svg}</g><g class="answer-layer"></g></svg>` +
+          '<div class="zoom"><button data-z="in" aria-label="Zoom in">+</button><button data-z="out" aria-label="Zoom out">−</button><button data-z="reset" aria-label="Reset zoom" style="font-size:16px">⟲</button></div>';
+        el.appendChild(this.pinsEl);
+        this.svg = el.querySelector('svg');
+        this.answerLayer = el.querySelector('.answer-layer');
+        if (this.pendingAnswer) this.showAnswer(...this.pendingAnswer);
+        el.querySelector('.zoom').addEventListener('pointerdown', (e) => e.stopPropagation());
+        el.querySelector('.zoom').addEventListener('click', (e) => {
+          const z = e.target.closest('button')?.dataset.z;
+          const r = el.getBoundingClientRect();
+          if (z === 'in') this.zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1.6);
+          if (z === 'out') this.zoomAt(r.left + r.width / 2, r.top + r.height / 2, 1 / 1.6);
+          if (z === 'reset') { this.vb = { x: 0, y: 0, w: q.w, h: q.h }; this.apply(); }
+        });
+        this.apply();
+      }).catch(() => { el.innerHTML = '<div class="loading">Could not load picture — check your connection.</div>'; });
+      this.bindGestures();
+      this.ro = new ResizeObserver(() => this.layoutPins());
+      this.ro.observe(el);
+    }
+
+    metrics() {
+      const r = this.el.getBoundingClientRect();
+      const s = Math.min(r.width / this.vb.w, r.height / this.vb.h);
+      return { r, s, ox: (r.width - this.vb.w * s) / 2, oy: (r.height - this.vb.h * s) / 2 };
+    }
+    toScene(cx, cy) {
+      const { r, s, ox, oy } = this.metrics();
+      return [this.vb.x + (cx - r.left - ox) / s, this.vb.y + (cy - r.top - oy) / s];
+    }
+    apply() {
+      const q = this.q, vb = this.vb;
+      const k = Math.max(1, Math.min(8, q.w / vb.w));
+      vb.w = q.w / k; vb.h = q.h / k;
+      vb.x = Math.max(0, Math.min(q.w - vb.w, vb.x));
+      vb.y = Math.max(0, Math.min(q.h - vb.h, vb.y));
+      if (this.svg) this.svg.setAttribute('viewBox', `${vb.x} ${vb.y} ${vb.w} ${vb.h}`);
+      this.layoutPins();
+    }
+    zoomAt(cx, cy, f) {
+      const { r, s, ox, oy } = this.metrics();
+      const [wx, wy] = this.toScene(cx, cy);
+      const k0 = this.q.w / this.vb.w;
+      const k = Math.max(1, Math.min(8, k0 * f));
+      const s2 = (s * k) / k0; // the letterbox offsets stay the same while zooming
+      this.vb.w = this.q.w / k; this.vb.h = this.q.h / k;
+      this.vb.x = wx - (cx - r.left - ox) / s2;
+      this.vb.y = wy - (cy - r.top - oy) / s2;
+      this.apply();
+    }
+    pan(dx, dy) {
+      const { s } = this.metrics();
+      this.vb.x -= dx / s; this.vb.y -= dy / s;
+      this.apply();
+    }
+    bindGestures() {
+      const el = this.el, pts = new Map();
+      let g = null;
+      el.addEventListener('pointerdown', (e) => {
+        if (e.button > 0) return;
+        el.setPointerCapture(e.pointerId);
+        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pts.size === 1) g = { sx: e.clientX, sy: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, multi: false };
+        else if (g) { g.multi = true; g.pinch = this.pinchInfo(pts); }
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (!pts.has(e.pointerId) || !g) return;
+        pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (pts.size >= 2) {
+          const p = this.pinchInfo(pts);
+          if (g.pinch && g.pinch.d > 0) {
+            this.zoomAt(p.mx, p.my, p.d / g.pinch.d);
+            this.pan(p.mx - g.pinch.mx, p.my - g.pinch.my);
+          }
+          g.pinch = p;
+          return;
+        }
+        if (Math.hypot(e.clientX - g.sx, e.clientY - g.sy) > 10) g.moved = true;
+        if (g.moved && !g.multi && this.vb.w < this.q.w - 0.5) this.pan(e.clientX - g.lx, e.clientY - g.ly);
+        g.lx = e.clientX; g.ly = e.clientY;
+      });
+      const end = (e) => {
+        if (!pts.has(e.pointerId)) return;
+        const wasSingle = pts.size === 1;
+        pts.delete(e.pointerId);
+        if (pts.size < 2 && g) g.pinch = null;
+        if (wasSingle && g && !g.moved && !g.multi && e.type === 'pointerup' && this.onTap && this.svg) {
+          const [x, y] = this.toScene(e.clientX, e.clientY);
+          if (x >= 0 && y >= 0 && x <= this.q.w && y <= this.q.h) this.onTap(x, y);
+        }
+        if (!pts.size) g = null;
+      };
+      el.addEventListener('pointerup', end);
+      el.addEventListener('pointercancel', end);
+      el.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        this.zoomAt(e.clientX, e.clientY, Math.exp(-e.deltaY * 0.0015));
+      }, { passive: false });
+    }
+    pinchInfo(pts) {
+      const [a, b] = [...pts.values()];
+      return { d: Math.hypot(a.x - b.x, a.y - b.y), mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 };
+    }
+    setPins(list) {
+      const sig = JSON.stringify(list);
+      if (sig === this.pinSig) return;
+      this.pinSig = sig;
+      this.pinsEl.innerHTML = '';
+      this.pins = list.map((p) => {
+        const d = document.createElement('div');
+        d.className = 'pin' + (p.small ? ' small' : '') + (p.me ? ' me' : '') + (p.answer ? ' answer' : '');
+        d.innerHTML = pinMarkup(p.temp, p.text != null ? p.text : p.temp == null ? '?' : p.temp + '°') + (p.label ? `<div class="name">${esc(p.label)}</div>` : '');
+        this.pinsEl.appendChild(d);
+        return { ...p, el: d };
+      });
+      this.layoutPins();
+    }
+    layoutPins() {
+      if (!this.pins.length) return;
+      const { s, ox, oy } = this.metrics();
+      for (const p of this.pins) {
+        p.el.style.left = ox + (p.x - this.vb.x) * s + 'px';
+        p.el.style.top = oy + (p.y - this.vb.y) * s + 'px';
+      }
+    }
+    showAnswer(svgShapes, hot) {
+      if (!this.answerLayer) { this.pendingAnswer = [svgShapes, hot]; return; }
+      this.answerLayer.innerHTML = `<g class="answer-shape">${svgShapes}</g>`;
+    }
+    destroy() { this.ro.disconnect(); }
+  }
+
+  /* ---------------------------------------------------------- rendering -- */
+  function setScreen(html) {
+    if (ui.stage) ui.stage.destroy();
+    ui = {};
+    $app.innerHTML = html;
+  }
+
+  function render() {
+    if (overlay) return renderOverlay();
+    if (!view) {
+      renderedKey = '';
+      return isHost ? setScreen('<div class="center"><div class="big-white">Setting up a game…</div></div>') : renderJoin();
+    }
+    const key = view.phase + ':' + (view.qIndex ?? '');
+    if (key !== renderedKey) {
+      renderedKey = key;
+      pending = null;
+      (isHost ? HOST : PLAYER)[view.phase].build(view);
+    }
+    (isHost ? HOST : PLAYER)[view.phase].update?.(view);
+    if (isHost && modalOpen) renderPlayersModal();
+  }
+
+  function renderOverlay() {
+    renderedKey = '';
+    const msg = overlay === 'kicked' ? 'The host removed you from the game.' : 'This game has ended.';
+    setScreen(`<div class="center"><div class="logo">${LOGO}Hot Spot</div><div class="card"><h2 style="margin-top:0">${msg}</h2><button class="btn pink full" id="home">Back to start</button></div></div>`);
+    document.getElementById('home').onclick = () => { overlay = null; view = null; location.href = isHost ? '/host' : '/'; };
+  }
+
+  function renderJoin() {
+    renderedKey = '';
+    const s = joinState;
+    const body = s.step === 'pin'
+      ? `<input class="input" id="pin" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="Game PIN" value="${esc(s.code)}"><button class="btn full" id="go">Enter</button>`
+      : `<div style="font-weight:800;margin-bottom:10px">Game PIN <b style="color:var(--pink-deep)">${esc(s.code)}</b></div><input class="input" id="nick" maxlength="16" autocomplete="off" placeholder="Your name"><button class="btn full" id="go">OK, go!</button>`;
+    setScreen(`<div class="center"><div class="logo">${LOGO}Hot Spot</div><div class="tagline">Drop the pin. Feel the heat.</div>
+      <div class="card">${body}<div class="error" id="err">${esc(s.error)}</div></div>
+      ${s.step === 'pin' ? '<a class="link" href="/host">Host a game →</a>' : '<a class="link" href="#" id="back">← Different PIN</a>'}</div>`);
+    const input = document.getElementById(s.step === 'pin' ? 'pin' : 'nick');
+    const go = document.getElementById('go');
+    const submit = () => {
+      const val = input.value.trim();
+      go.disabled = true;
+      if (s.step === 'pin') {
+        socket.emit('game:check', { code: val }, (r) => {
+          go.disabled = false;
+          if (r && r.ok) { joinState = { step: 'name', code: val, error: '' }; }
+          else joinState.error = (r && r.error) || 'Could not reach the server.';
+          joinState.code = val;
+          renderJoin();
+        });
+      } else {
+        socket.emit('player:join', { code: s.code, name: val }, (r) => {
+          go.disabled = false;
+          if (r && r.token) { store.set('hs-player', { code: r.code, token: r.token }); joinState.error = ''; }
+          else { joinState.error = (r && r.error) || 'Could not join.'; document.getElementById('err').textContent = joinState.error; }
+        });
+      }
+    };
+    go.onclick = submit;
+    input.onkeydown = (e) => { if (e.key === 'Enter') submit(); };
+    if (s.step === 'pin') input.oninput = () => { input.value = input.value.replace(/\D/g, ''); };
+    const back = document.getElementById('back');
+    if (back) back.onclick = (e) => { e.preventDefault(); joinState = { step: 'pin', code: '', error: '' }; renderJoin(); };
+    setTimeout(() => input.focus(), 50);
+  }
+
+  /* ------------------------------------------------------ shared pieces -- */
+  const qpill = (v) => `<div class="qpill"><div class="num">${v.qIndex + 1}/${v.total}</div><div class="label">${esc(v.question.label)}<small>${esc(v.question.sub || '')}</small></div></div>`;
+  const timerHtml = '<div class="timerbar"><div></div></div>';
+
+  function rowHtml(r, { me, showGain = true, delay = 0, temp } = {}) {
+    let mv = '';
+    if (r.lastRank && r.lastRank !== r.rank) mv = r.lastRank > r.rank ? `<span class="mv up">▲${r.lastRank - r.rank}</span>` : `<span class="mv down">▼${r.rank - r.lastRank}</span>`;
+    const t = temp !== undefined ? `<span class="tmp" style="background:${tempColor(temp)}">${temp == null ? '—' : temp + '°'}</span>` : '';
+    return `<div class="row${me ? ' me' : ''}" style="animation-delay:${delay}ms"><span class="rk r${r.rank}">${r.rank}</span><span class="nm">${esc(r.name)}</span>${t}${mv}${showGain && r.gained ? `<span class="gain">+${r.gained}</span>` : ''}<span>${r.score}</span></div>`;
+  }
+
+  function introBuild(v) {
+    loadScene(v.question.sceneId).catch(() => {});
+    setScreen(`<div class="center"><div class="intro-num">Question ${v.qIndex + 1} of ${v.total}</div><div class="intro-label">${esc(v.question.label)}</div>${v.question.sub ? `<div class="intro-sub">${esc(v.question.sub)}</div>` : ''}<div class="countdown" id="cd">3</div></div>`);
+    ui.countdown = document.getElementById('cd');
+  }
+
+  function revealPins(v, myId) {
+    const pins = [];
+    for (const r of v.reveal.results) {
+      if (r.x == null) continue;
+      pins.push({ x: r.x, y: r.y, temp: r.temp, label: r.name, small: r.id !== myId, me: r.id === myId });
+    }
+    pins.sort((a, b) => (a.me ? 1 : 0) - (b.me ? 1 : 0));
+    for (const [x, y] of v.reveal.hot) pins.push({ x, y, temp: 100, text: '100°', answer: true });
+    return pins;
+  }
+
+  function podiumHtml(v, myId) {
+    const top = v.ranking.slice(0, 3);
+    const step = (r, i) => r ? `<div class="step p${i}"><div class="who">${esc(r.name)}</div><div class="sc">${r.score}</div><div class="block">${r.rank}</div></div>` : '<div class="step" style="visibility:hidden"></div>';
+    const rest = v.ranking.slice(3).map((r, i) => rowHtml(r, { me: r.id === myId, showGain: false, delay: 2400 + i * 80 })).join('');
+    return `<div class="podium">${step(top[1], 2)}${step(top[0], 1)}${step(top[2], 3)}</div><div class="board">${rest}</div>`;
+  }
+
+  function confetti() {
+    const c = document.createElement('div');
+    c.className = 'confetti';
+    const colors = ['#f7c531', '#e5442c', '#fff', '#5fc35a', '#36b6e8', '#b8336f'];
+    for (let i = 0; i < 90; i++) {
+      const p = document.createElement('i');
+      p.style.left = Math.random() * 100 + 'vw';
+      p.style.background = colors[i % colors.length];
+      p.style.animationDuration = 2.2 + Math.random() * 2.5 + 's';
+      p.style.animationDelay = 1.9 + Math.random() * 1.2 + 's';
+      c.appendChild(p);
+    }
+    $app.appendChild(c);
+  }
+
+  /* ------------------------------------------------------------- player -- */
+  const PLAYER = {
+    lobby: {
+      build() {
+        setScreen(`<div class="center"><div class="logo" style="font-size:44px">${LOGO}Hot Spot</div>
+          <div class="card"><div class="muted" style="font-weight:800">You're in as</div><div style="font-size:30px;font-weight:900;color:var(--pink-deep)" id="me"></div>
+          <div style="font-weight:800;margin-top:8px">Waiting for the host to start…</div></div>
+          <div class="players" id="pl"></div><a class="link" href="#" id="leave">Leave game</a></div>`);
+        document.getElementById('leave').onclick = (e) => { e.preventDefault(); socket.emit('player:leave'); store.del('hs-player'); view = null; joinState = { step: 'pin', code: '', error: '' }; render(); };
+      },
+      update(v) {
+        document.getElementById('me').textContent = v.me ? v.me.name : '';
+        document.getElementById('pl').innerHTML = v.players.map((p) => `<span class="pchip${p.connected ? '' : ' off'}">${esc(p.name)}</span>`).join('');
+      },
+    },
+    intro: { build: introBuild },
+    question: {
+      build(v) {
+        setScreen(`<div class="topbar"><span class="chip"><span class="coin"></span><span id="score">${v.me ? v.me.score : 0}</span></span><span class="spacer"></span><span class="timeleft" id="tl"></span></div>
+          ${qpill(v)}${timerHtml}<div id="stage"></div>
+          <div class="footer"><div class="thermo"><div class="tube"><div class="fill" id="tf"></div></div><div class="deg" id="td">–</div></div>
+          <div class="pinsleft" id="pinsleft"></div><button class="lockbtn" id="lock" aria-label="Lock in answer" disabled>${CHECK}</button></div>`);
+        ui.timer = $app.querySelector('.timerbar');
+        ui.timeLeft = document.getElementById('tl');
+        ui.stage = new Stage(document.getElementById('stage'), v.question, { interactive: true, onTap: dropPin });
+        document.getElementById('lock').onclick = () => socket.emit('player:lock');
+      },
+      update(v) {
+        const me = v.me;
+        if (!me) return;
+        const pins = me.pins.map((p) => ({ ...p }));
+        if (pending && pins.length === pending.base) pins.push({ x: pending.x, y: pending.y, temp: null });
+        ui.stage.setPins(pins);
+        const best = me.pins.reduce((b, p) => Math.max(b, p.temp), -1);
+        const tf = document.getElementById('tf');
+        tf.style.height = best < 0 ? '0' : Math.max(6, best) + '%';
+        tf.style.background = tempColor(best);
+        document.getElementById('td').textContent = best < 0 ? '–' : best + '°';
+        const total = v.settings.pins;
+        const pl = document.getElementById('pinsleft');
+        pl.className = me.locked ? 'status' : 'pinsleft';
+        pl.innerHTML = me.locked ? 'Locked in! Waiting for the others…' : Array.from({ length: total }, (_, i) => `<i class="${i < total - me.pinsLeft ? 'used' : ''}"></i>`).join('');
+        document.getElementById('lock').disabled = me.locked || !me.pins.length;
+      },
+    },
+    reveal: {
+      build(v) {
+        const me = v.me || {};
+        const mine = v.reveal.results.find((r) => r.id === me.id);
+        const banner = mine && mine.temp != null
+          ? `<span class="pts">+${mine.points}</span> &nbsp;Your best pin: <b style="color:${tempColor(mine.temp)}">${mine.temp}°</b>`
+          : 'No pin dropped this time · <span class="pts">+0</span>';
+        setScreen(`<div class="topbar"><span class="chip"><span class="coin"></span>${me.score ?? 0}</span><span class="spacer"></span><span class="chip">${me.rank ? ordinal(me.rank) + ' place' : ''}</span></div>
+          ${qpill(v)}<div class="banner">${banner}</div><div id="stage"></div><div class="footer"><div class="status">Here's the hot spot! Leaderboard next…</div></div>`);
+        ui.stage = new Stage(document.getElementById('stage'), v.question);
+        ui.stage.showAnswer(v.reveal.targetsSvg, v.reveal.hot);
+        ui.stage.setPins(revealPins(v, me.id));
+      },
+    },
+    leaderboard: {
+      build(v) {
+        const me = v.me || {};
+        setScreen(`<div class="center"><div class="big-white">Leaderboard</div>
+          <div class="white-text">${me.rank ? `You're ${ordinal(me.rank)} with ${me.score} points` : ''}</div>
+          <div class="board">${v.ranking.map((r, i) => rowHtml(r, { me: r.id === me.id, delay: i * 70 })).join('')}</div>
+          <div class="white-text muted">${v.isLast ? 'Final results coming up…' : 'Get ready for the next one…'}</div></div>`);
+      },
+    },
+    podium: {
+      build(v) {
+        const me = v.me || {};
+        setScreen(`<div class="center"><div class="big-white">Final results</div>${podiumHtml(v, me.id)}
+          <div class="white-text" style="font-size:20px">${me.rank ? `You finished ${ordinal(me.rank)} with ${me.score} points!` : ''}</div>
+          <div class="white-text muted">The host can start another round.</div></div>`);
+        confetti();
+      },
+    },
+  };
+
+  function dropPin(x, y) {
+    const v = view;
+    if (!v || v.phase !== 'question' || !v.me || v.me.locked || pending || v.me.pinsLeft <= 0) return;
+    if (now() > v.endsAt) return;
+    pending = { x, y, base: v.me.pins.length };
+    PLAYER.question.update(v);
+    socket.emit('player:pin', { x, y }, (r) => {
+      pending = null;
+      if (r && r.temp != null && navigator.vibrate) navigator.vibrate(r.temp >= 90 ? [30, 40, 30] : 20);
+      if (view && view.phase === 'question') PLAYER.question.update(view);
+    });
+  }
+
+  /* --------------------------------------------------------------- host -- */
+  function hostSettingsHtml(v) {
+    const s = v.settings;
+    const presets = (name, vals, cur) => vals.map((n) => `<button data-p="${name}" data-v="${n}" class="${n === cur ? 'on' : ''}">${n}</button>`).join('');
+    return `<div class="card settings"><h3>Game settings</h3>
+      <div class="setting"><label>Questions <b id="cv">${s.count}</b></label><input type="range" min="5" max="30" value="${s.count}" id="count"><div class="presets">${presets('count', [5, 10, 15, 20, 30], s.count)}</div></div>
+      <div class="setting"><label>Seconds per question <b id="sv">${s.seconds}s</b></label><input type="range" min="5" max="120" value="${s.seconds}" id="seconds"><div class="presets">${presets('seconds', [10, 15, 20, 30, 45, 60], s.seconds)}</div></div>
+      <div class="setting"><label>Pins per question <b id="pv">${s.pins}</b></label><input type="range" min="1" max="5" value="${s.pins}" id="pins"><div class="muted" style="font-size:13px;font-weight:700">Each pin shows how hot or cold it is. The best pin counts.</div></div>
+      <div class="setting"><label>Topics</label><div class="cats">${v.categories.map((c) => `<label class="cat"><input type="checkbox" value="${c.id}" ${s.cats.includes(c.id) ? 'checked' : ''}><span>${esc(c.name)}<small>${esc(c.desc)}</small></span><span class="n">${v.catCounts[c.id] || 0}</span></label>`).join('')}</div></div>
+    </div>`;
+  }
+
+  function bindSettings() {
+    const send = () => {
+      const cats = [...$app.querySelectorAll('.cats input:checked')].map((i) => i.value);
+      socket.emit('host:settings', { count: +document.getElementById('count').value, seconds: +document.getElementById('seconds').value, pins: +document.getElementById('pins').value, cats });
+    };
+    const sync = () => {
+      document.getElementById('cv').textContent = document.getElementById('count').value;
+      document.getElementById('sv').textContent = document.getElementById('seconds').value + 's';
+      document.getElementById('pv').textContent = document.getElementById('pins').value;
+      for (const b of $app.querySelectorAll('.presets button')) b.classList.toggle('on', document.getElementById(b.dataset.p).value === b.dataset.v);
+    };
+    for (const id of ['count', 'seconds', 'pins']) {
+      const el = document.getElementById(id);
+      el.oninput = sync;
+      el.onchange = send;
+    }
+    for (const b of $app.querySelectorAll('.presets button')) b.onclick = () => { document.getElementById(b.dataset.p).value = b.dataset.v; sync(); send(); };
+    for (const c of $app.querySelectorAll('.cats input')) {
+      c.onchange = () => {
+        if (!$app.querySelector('.cats input:checked')) { c.checked = true; toast('Pick at least one topic'); return; }
+        send();
+      };
+    }
+  }
+
+  function playersButton(v) {
+    return `<button class="chip" id="plbtn">👥 ${v.players.length}</button>`;
+  }
+  function bindPlayersButton() {
+    const b = document.getElementById('plbtn');
+    if (b) b.onclick = () => { modalOpen = true; renderPlayersModal(); };
+  }
+  function renderPlayersModal() {
+    let m = document.getElementById('modal');
+    if (!modalOpen) { if (m) m.remove(); return; }
+    if (!m) {
+      m = document.createElement('div');
+      m.id = 'modal';
+      m.className = 'modal-bg';
+      document.body.appendChild(m);
+      m.addEventListener('click', (e) => {
+        if (e.target === m || e.target.id === 'mclose') { modalOpen = false; m.remove(); }
+        const k = e.target.dataset.kick;
+        if (k && confirm('Remove this player from the game?')) socket.emit('host:kick', k);
+      });
+    }
+    m.innerHTML = `<div class="card"><h3 style="margin-top:0">Players (${view.players.length}/${view.maxPlayers})</h3>${view.players.map((p) => `<div class="mrow"><span>${esc(p.name)}${p.connected ? '' : ' <span class="muted">(offline)</span>'}</span><button class="btn small pink" data-kick="${p.id}">Remove</button></div>`).join('') || '<p>No players.</p>'}<button class="btn full" id="mclose">Close</button></div>`;
+  }
+
+  const HOST = {
+    lobby: {
+      build(v) {
+        const url = location.origin;
+        setScreen(`<div class="host-lobby"><div class="center" style="padding:8px">
+            <div class="logo">${LOGO}Hot Spot</div>
+            <div class="pinbox"><div class="url">Join at <b>${esc(url.replace(/^https?:\/\//, ''))}</b> with Game PIN:</div><div class="code">${v.code}</div></div>
+            <div class="white-text" id="pc"></div><div class="players" id="pl"></div>
+            <button class="btn green" id="start" style="font-size:22px;padding:16px 34px">Start game</button>
+            <a class="link" href="#" id="newgame" style="font-size:14px">Start a fresh lobby</a>
+          </div>${hostSettingsHtml(v)}</div>`);
+        bindSettings();
+        document.getElementById('start').onclick = () => socket.emit('host:start', null, (r) => { if (r && r.error) toast(r.error); });
+        document.getElementById('newgame').onclick = (e) => { e.preventDefault(); if (confirm('Close this lobby and make a new PIN?')) { socket.emit('host:close'); store.del('hs-host'); location.reload(); } };
+      },
+      update(v) {
+        document.getElementById('pc').textContent = `${v.players.length} / ${v.maxPlayers} players${v.players.length ? ' · tap × to remove someone' : ' · waiting for players…'}`;
+        document.getElementById('pl').innerHTML = v.players.map((p) => `<span class="pchip${p.connected ? '' : ' off'}">${esc(p.name)}<button data-kick="${p.id}" aria-label="Remove ${esc(p.name)}">×</button></span>`).join('');
+        for (const b of document.querySelectorAll('[data-kick]')) b.onclick = () => socket.emit('host:kick', b.dataset.kick);
+        document.getElementById('start').disabled = !v.players.length;
+      },
+    },
+    intro: {
+      build(v) { introBuild(v); },
+    },
+    question: {
+      build(v) {
+        setScreen(`<div class="topbar">${playersButton(v)}<span class="chip" id="done"></span><span class="spacer"></span><span class="chip">PIN ${v.code}</span><span class="timeleft" id="tl"></span></div>
+          ${qpill(v)}${timerHtml}<div id="stage"></div>
+          <div class="hostbar"><span class="grow">Players are dropping pins…</span><button class="btn white small" id="skip">End round now</button></div>`);
+        ui.timer = $app.querySelector('.timerbar');
+        ui.timeLeft = document.getElementById('tl');
+        ui.stage = new Stage(document.getElementById('stage'), v.question);
+        document.getElementById('skip').onclick = () => socket.emit('host:next');
+        bindPlayersButton();
+      },
+      update(v) {
+        document.getElementById('done').textContent = `${v.done ?? 0}/${v.players.length} done`;
+        document.getElementById('plbtn').textContent = '👥 ' + v.players.length;
+      },
+    },
+    reveal: {
+      build(v) {
+        const res = v.reveal.results.map((r, i) => rowHtml({ ...r, rank: i + 1, score: r.points, gained: 0 }, { temp: r.temp, showGain: false, delay: i * 60 })).join('');
+        setScreen(`<div class="topbar">${playersButton(v)}<span class="spacer"></span><span class="chip">PIN ${v.code}</span></div>${qpill(v)}
+          <div class="reveal-wrap"><div id="stage"></div><div class="reveal-side"><div class="white-text">Points this round</div>${res}</div></div>
+          <div class="hostbar"><span class="grow">Answer revealed</span><button class="btn green" id="next">Leaderboard →</button></div>`);
+        ui.stage = new Stage(document.getElementById('stage'), v.question);
+        ui.stage.showAnswer(v.reveal.targetsSvg, v.reveal.hot);
+        ui.stage.setPins(revealPins(v, null).map((p) => (p.answer ? p : { ...p, small: false })));
+        document.getElementById('next').onclick = () => socket.emit('host:next');
+        bindPlayersButton();
+      },
+    },
+    leaderboard: {
+      build(v) {
+        setScreen(`<div class="topbar">${playersButton(v)}<span class="spacer"></span><span class="chip">Question ${v.qIndex + 1} of ${v.total}</span></div>
+          <div class="center"><div class="big-white">Leaderboard</div><div class="board">${v.ranking.map((r, i) => rowHtml(r, { delay: i * 70 })).join('')}</div></div>
+          <div class="hostbar"><button class="btn white small" id="end">End game</button><span class="grow"></span><button class="btn green" id="next">${v.isLast ? 'Final results 🏆' : 'Next question →'}</button></div>`);
+        document.getElementById('next').onclick = () => socket.emit('host:next');
+        document.getElementById('end').onclick = () => { if (confirm('End the game now and show the podium?')) socket.emit('host:end'); };
+        bindPlayersButton();
+      },
+    },
+    podium: {
+      build(v) {
+        setScreen(`<div class="center"><div class="big-white">🏆 Final results 🏆</div>${podiumHtml(v, null)}</div>
+          <div class="hostbar"><button class="btn white" id="newgame">New PIN</button><span class="grow"></span><button class="btn green" id="again">Play again (same players)</button></div>`);
+        document.getElementById('again').onclick = () => socket.emit('host:lobby');
+        document.getElementById('newgame').onclick = () => { socket.emit('host:close'); store.del('hs-host'); location.reload(); };
+        confetti();
+      },
+    },
+  };
+
+  /* -------------------------------------------------------------- ticker -- */
+  function tick() {
+    const v = view;
+    if (v && !overlay) {
+      if (v.phase === 'question' && ui.timer) {
+        const left = Math.max(0, v.endsAt - now());
+        ui.timer.firstElementChild.style.width = (100 * left) / v.limit + '%';
+        ui.timer.classList.toggle('low', left < 5000);
+        ui.timeLeft.textContent = Math.ceil(left / 1000);
+      }
+      if (v.phase === 'intro' && ui.countdown) ui.countdown.textContent = Math.max(1, Math.ceil((v.introEnds - now()) / 1000));
+    }
+    requestAnimationFrame(tick);
+  }
+  requestAnimationFrame(tick);
+
+  /* ------------------------------------------------------------- socket -- */
+  function createGame() {
+    socket.emit('host:create', null, (r) => store.set('hs-host', r));
+  }
+  socket.on('connect', () => {
+    document.getElementById('toast').hidden = true;
+    if (isHost) {
+      const s = store.get('hs-host');
+      if (s) socket.emit('host:resume', s, (r) => { if (r.error) { store.del('hs-host'); createGame(); } });
+      else createGame();
+    } else {
+      const s = store.get('hs-player');
+      if (s) {
+        socket.emit('player:resume', s, (r) => {
+          if (r.error) {
+            store.del('hs-player');
+            if (r.error === 'kicked') overlay = 'kicked';
+            view = null;
+            render();
+          }
+        });
+      } else render();
+    }
+  });
+  socket.on('disconnect', () => toast('Connection lost — reconnecting…', 0));
+  socket.on('state', (v) => {
+    clockOffset = v.serverNow - Date.now();
+    view = v;
+    render();
+  });
+  socket.on('kicked', () => { store.del('hs-player'); overlay = 'kicked'; view = null; render(); });
+  socket.on('ended', () => {
+    if (isHost) return;
+    store.del('hs-player');
+    overlay = 'ended';
+    view = null;
+    render();
+  });
+
+  render();
+})();

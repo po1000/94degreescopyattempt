@@ -1,0 +1,111 @@
+// End-to-end check: starts the server, plays a whole game with bots, and checks the rules.
+'use strict';
+const { spawn } = require('child_process');
+const path = require('path');
+const { io } = require('socket.io-client');
+
+const PORT = 3999;
+const URL = `http://localhost:${PORT}`;
+const assert = (c, m) => { if (!c) { console.error('FAIL:', m); process.exitCode = 1; throw new Error(m); } console.log('ok  -', m); };
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const emit = (s, ev, data) => new Promise((r) => s.emit(ev, data, r));
+
+function client() {
+  const s = io(URL, { transports: ['websocket'], forceNew: true });
+  s.state = null;
+  s.on('state', (v) => { s.state = v; });
+  return new Promise((r) => s.on('connect', () => r(s)));
+}
+async function until(fn, ms = 15000) {
+  const t = Date.now();
+  while (Date.now() - t < ms) { if (fn()) return; await wait(30); }
+  throw new Error('timeout waiting');
+}
+
+(async () => {
+  const srv = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], { env: { ...process.env, PORT }, stdio: 'pipe' });
+  await new Promise((r) => srv.stdout.on('data', (d) => d.toString().includes('running') && r()));
+  try {
+    const host = await client();
+    const { code } = await emit(host, 'host:create');
+    assert(/^\d{6}$/.test(code), '6-digit game PIN ' + code);
+    host.emit('host:settings', { count: 5, seconds: 5, pins: 2, cats: ['world', 'body', 'puzzles', 'science', 'history', 'usa'] });
+
+    assert((await emit(host, 'game:check', { code: '000000' })).error, 'wrong PIN rejected');
+    const players = [];
+    for (let i = 0; i < 10; i++) {
+      const p = await client();
+      const r = await emit(p, 'player:join', { code, name: 'Bot' + i });
+      assert(r.token, 'player ' + i + ' joined');
+      p.token = r.token;
+      players.push(p);
+    }
+    const extra = await client();
+    assert((await emit(extra, 'player:join', { code, name: 'Eleven' })).error, '11th player refused (max 10)');
+    const dupe = await client();
+    await until(() => host.state && host.state.players.length === 10);
+    // free a slot, then check duplicate names are refused
+    const kickedId = host.state.players.find((p) => p.name === 'Bot9').id;
+    let kicked = false;
+    players[9].on('kicked', () => { kicked = true; });
+    host.emit('host:kick', kickedId);
+    await until(() => kicked && host.state.players.length === 9);
+    assert(true, 'host kicked Bot9 and they were told');
+    assert((await emit(players[9], 'player:resume', { code, token: players[9].token })).error === 'kicked', 'kicked player cannot sneak back in');
+    assert((await emit(dupe, 'player:join', { code, name: 'bot1' })).error, 'duplicate name refused');
+    assert(host.state.settings.count === 5 && host.state.settings.seconds === 5 && host.state.settings.pins === 2, 'settings applied');
+    host.emit('host:settings', { count: 99, seconds: 1 });
+    await wait(100);
+    assert(host.state.settings.count === 30 && host.state.settings.seconds === 5, 'settings clamped to 5–30 questions, ≥5 s');
+    host.emit('host:settings', { count: 5 });
+
+    const active = players.slice(0, 9);
+    const r = await emit(host, 'host:start');
+    assert(!r.error, 'game started');
+    for (let q = 0; q < 5; q++) {
+      await until(() => host.state.phase === 'question' && host.state.qIndex === q);
+      const v = host.state;
+      assert(active.every((p) => p.state.question && p.state.question.sceneId === v.question.sceneId), `Q${q + 1} everyone sees the same picture: "${v.question.label}"`);
+      // first 4 bots pin twice quickly, the rest once, Bot8 never pins
+      for (const [i, p] of active.entries()) {
+        if (i === 8) continue;
+        const x = Math.random() * v.question.w, y = Math.random() * v.question.h;
+        const a = await emit(p, 'player:pin', { x, y });
+        assert(a.temp >= 0 && a.temp <= 100, `Bot${i} pin → ${a.temp}°`);
+        if (i < 4) await emit(p, 'player:pin', { x: x + 5, y: y + 5 });
+      }
+      const third = await emit(active[0], 'player:pin', { x: 1, y: 1 });
+      assert(third.error, 'cannot exceed pins-per-question');
+      if (q === 1) {
+        // simulate a phone dropping its connection mid-question and coming back
+        active[3].disconnect();
+        await wait(200);
+        active[3].connect();
+        await new Promise((res) => active[3].once('connect', res));
+        assert((await emit(active[3], 'player:resume', { code, token: active[3].token })).ok, 'player reconnects mid-game');
+      }
+      await until(() => host.state.phase === 'reveal', 8000);
+      const res = host.state.reveal.results;
+      assert(res.find((x) => x.name === 'Bot8').points === 0, 'no pin → 0 points');
+      assert(res.every((x) => x.points >= 0 && x.points <= 1000), 'round points within 0–1000');
+      assert(host.state.reveal.targetsSvg.length > 0 && host.state.reveal.hot.length > 0, 'answer revealed');
+      host.emit('host:next');
+      await until(() => host.state.phase === 'leaderboard');
+      const rk = host.state.ranking;
+      assert(rk.every((x, i) => i === 0 || rk[i - 1].score >= x.score), 'leaderboard sorted');
+      host.emit('host:next');
+    }
+    await until(() => host.state.phase === 'podium');
+    assert(active[0].state.phase === 'podium' && active[0].state.ranking.length === 9, 'podium shown to players');
+    host.emit('host:lobby');
+    await until(() => host.state.phase === 'lobby');
+    assert(host.state.players.length === 9, 'play again keeps players');
+    console.log('\nAll simulation checks passed.');
+  } catch (e) {
+    console.error(e);
+    process.exitCode = 1;
+  } finally {
+    srv.kill();
+    process.exit();
+  }
+})();
