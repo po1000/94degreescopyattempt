@@ -57,7 +57,7 @@ Notes:
    - **Questions:** 5–30
    - **Seconds per question:** 5–120
    - **Topics:** World maps, USA, Body & teeth, Science & numbers, Space, History, Music, Sport,
-     Tech & everyday, Puzzles
+     Tech & everyday, Languages, Fashion, Puzzles
 3. For each question: a 3-second intro, then everyone drops **as many pins as they like** until the
    time runs out. Each pin shows how hot or cold it is, and your best pin counts. Once you hit 100°
    you're done. The round only ends early if **every** player has hit 100°.
@@ -109,11 +109,12 @@ Players who disconnect (phone locks, page reloads) rejoin the game automatically
 server/index.js          web server + Socket.IO events
 server/auth.js           optional site password (SITE_PASSWORD)
 server/game.js           lobby, timers, scoring, leaderboard
-server/questions.js      the question bank (505 questions, each with a written answer) and topic picker
+server/questions.js      the question bank (612 questions, each with a written answer) and topic picker
 server/geometry.js       hot/cold distance + points
 server/scenes/maps.js    map projections
 server/scenes/diagrams.js body, teeth, periodic table, piano, chess, clocks, shapes, number lines
 server/scenes/extra.js   guitar, music staff, dartboard, football pitch, tennis court, keyboards
+server/scenes/puzzles2.js language word clouds, hats & shoes, race positions (new layout every game)
 public/avatar.js         the avatar parts and editor
 server/info.js           the 💡 facts shown after each question
 public/                  the browser app (one page for players and host)

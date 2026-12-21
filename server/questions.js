@@ -4,6 +4,7 @@ const { getMapViews } = require('./scenes/maps');
 const D = require('./scenes/diagrams');
 const X = require('./scenes/extra');
 const INFO = require('./info');
+const P2 = require('./scenes/puzzles2');
 
 /* ------------------------------------------------------------ scene store -- */
 const scenes = new Map(); // id -> { w, h, json }
@@ -26,7 +27,9 @@ const CATEGORIES = [
   { id: 'music', name: 'Music', desc: 'Piano, guitar, sheet music, music history' },
   { id: 'sport', name: 'Sport', desc: 'Dartboard, football pitch, tennis court, records' },
   { id: 'tech', name: 'Tech & everyday', desc: 'Keyboard, phone keypad, internet history' },
-  { id: 'puzzles', name: 'Puzzles', desc: 'Clocks, odd one out, chess' },
+  { id: 'languages', name: 'Languages', desc: 'Spot a word in another language' },
+  { id: 'fashion', name: 'Fashion', desc: 'Spot the right hat or shoe' },
+  { id: 'puzzles', name: 'Puzzles', desc: 'Clocks, odd one out, chess, race positions' },
 ];
 
 // Each bank entry: { cat, make(seed) -> { label, sub, sceneId, targets, scale } }
@@ -460,6 +463,88 @@ function addTechQuestions() {
   ]), true);
 }
 
+/* ------------------------------------- languages, fashion and races ---- */
+const genId = () => 'gen-' + crypto.randomBytes(6).toString('hex');
+const ITEM_FACTS = {
+  'top hat': 'Top hats were high fashion for men in the 1800s; Abraham Lincoln famously wore one.',
+  'baseball cap': 'The peak was added to keep the sun out of baseball players\u2019 eyes.',
+  'cowboy hat': 'Its wide brim shades the face from sun and rain. John B. Stetson\u2019s design from the 1860s made it famous.',
+  beanie: 'A close-fitting knitted hat; the fluffy ball on top is called a pom-pom (or bobble).',
+  beret: 'A soft, round, flat hat traditionally linked with France and the Basque Country.',
+  "chef's hat": 'A chef\u2019s tall white hat is called a toque. Legend says its pleats showed how many ways a chef could cook an egg.',
+  'party hat': 'Cone-shaped party hats are a classic at birthday parties.',
+  crown: 'The British Imperial State Crown is set with more than 2,800 diamonds.',
+  'graduation cap': 'Its flat square top is called a mortarboard, after the board builders use to hold mortar.',
+  'witch hat': 'The tall, pointed black hat has been linked with witches in pictures and stories for centuries.',
+  'hard hat': 'Hard hats protect workers on building sites; one of the first, the \u201cHard Boiled Hat\u201d, was made in 1919.',
+  'bowler hat': 'Designed in London in 1849 as a tough hat for gamekeepers that low branches couldn\u2019t knock off.',
+  fez: 'A red felt hat with a tassel, named after the city of Fez in Morocco.',
+  'Santa hat': 'Red with white fur trim and a bobble, just like Father Christmas wears.',
+  trainer: 'Called trainers in the UK and sneakers in the US, because their rubber soles let you walk quietly.',
+  'high heel': 'High heels were first worn by men, including Persian horse riders, to keep their feet in the stirrups.',
+  'cowboy boot': 'The pointed toe slips easily into a stirrup and the angled heel stops the foot sliding through.',
+  'wellington boot': 'Named after the Duke of Wellington, who had a style of leather boot made for him in the early 1800s.',
+  'flip-flop': 'Named after the slapping sound they make when you walk.',
+  'ice skate': 'The blade has a groove ground into it, giving two sharp edges that grip the ice.',
+  'roller skate': 'Four-wheel \u201cquad\u201d roller skates that could turn were patented by James Plimpton in 1863.',
+  'football boot': 'The studs underneath grip the grass so players don\u2019t slip.',
+  'ballet shoe': 'Pointe shoes have a stiff box at the toe so dancers can balance on the tips of their toes.',
+};
+const PLACE_WORDS = ['', '1st', '2nd', '3rd', '4th', '5th', '6th'];
+
+function addGeneratedPuzzles() {
+  // Languages: find "thank you" / "hello" in one language among many.
+  for (const [concept, list] of Object.entries(P2.WORDS)) {
+    for (const [lang] of list) {
+      bank.push({
+        cat: 'languages',
+        make(seed) {
+          const c = P2.wordCloudScene(concept, lang, seed);
+          const id = registerScene(genId(), c.scene);
+          const said = c.said ? ` (said \u201c${c.said}\u201d)` : '';
+          return {
+            label: `Find \u201c${concept}\u201d in ${lang}`, sub: 'Word cloud \u00b7 some words are sideways or upside down',
+            sceneId: id, targets: c.targets, scale: Math.hypot(c.scene.w, c.scene.h), generated: true,
+            answer: c.word + said, info: `In ${lang}, \u201c${concept}\u201d is ${c.word}${said}.`,
+          };
+        },
+      });
+    }
+  }
+  // Fashion: one of the requested hat or shoe among a crowd of others.
+  for (const [set, noun] of [[P2.HATS, 'Hats'], [P2.SHOES, 'Shoes']]) {
+    for (const kind of Object.keys(set)) {
+      bank.push({
+        cat: 'fashion',
+        make(seed) {
+          const c = P2.lineupScene(set, kind, seed);
+          const id = registerScene(genId(), c.scene);
+          return {
+            label: `Find the ${kind}`, sub: `${noun} \u00b7 there\u2019s exactly one`, sceneId: id, targets: c.targets,
+            scale: Math.hypot(c.scene.w, c.scene.h), generated: true, answer: `The ${kind}`, info: ITEM_FACTS[kind],
+          };
+        },
+      });
+    }
+  }
+  // Race positions.
+  for (let rank = 2; rank <= 6; rank++) {
+    bank.push({
+      cat: 'puzzles',
+      make(seed) {
+        const c = P2.raceScene(rank, seed);
+        const id = registerScene(genId(), c.scene);
+        return {
+          label: `Which car is in ${PLACE_WORDS[rank]} place?`, sub: 'Race \u00b7 cars drive the way the arrows point \u00b7 everyone is on their first lap',
+          sceneId: id, targets: c.targets, scale: Math.hypot(c.scene.w, c.scene.h), generated: true,
+          answer: `The car in ${PLACE_WORDS[rank]} place`,
+          info: 'Find 1st by following the arrows to the car closest to the chequered finish line, then count backwards: 1st, 2nd, 3rd\u2026',
+        };
+      },
+    });
+  }
+}
+
 /* --------------------------------------------------------- puzzles ---- */
 function addPuzzleQuestions() {
   const chess = D.chessScene();
@@ -505,6 +590,7 @@ addMusicQuestions();
 addSportQuestions();
 addTechQuestions();
 addPuzzleQuestions();
+addGeneratedPuzzles();
 
 function countByCategory() {
   const c = {};

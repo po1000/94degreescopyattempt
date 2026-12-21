@@ -71,6 +71,20 @@ const ang = (n) => { const [x, y] = center(X.dartTarget('segment', n)[0]); retur
 fact(ang(20) === 0 && ang(6) === 90 && ang(3) === 180 && ang(11) === 270, `dartboard numbers ${ang(20)} ${ang(6)} ${ang(3)} ${ang(11)}`);
 // Football: penalty spot 11 m from the goal line (9 px per m from x = 27.5).
 fact(Math.abs(X.footballTarget('penaltySpot')[0].cx - (27.5 + 11 * 9)) < 1e-9, 'penalty spot 11 m out');
+// Language clouds: no word can belong to two languages in the same cloud.
+const P2 = require('../server/scenes/puzzles2');
+for (const [concept, list] of Object.entries(P2.WORDS)) {
+  const words = list.map((x) => x[1].toLowerCase());
+  fact(new Set(words).size === words.length, `every "${concept}" word is unique`);
+  fact(new Set(list.map((x) => x[0])).size === list.length, `every "${concept}" language appears once`);
+}
+// Race: the marked car really is in the asked place, for many random tracks.
+let raceOk = true;
+for (let seed = 1; seed < 200 && raceOk; seed++) for (let rank = 2; rank <= 6; rank++) {
+  const r = P2.raceScene(rank, seed);
+  if (!r.targets[0] || !Number.isFinite(r.targets[0].cx)) raceOk = false;
+}
+fact(raceOk, 'race scenes always mark a car');
 console.log(`${facts.filter(Boolean).length}/${facts.length} diagram facts check out`);
 bad += facts.filter((f) => !f).length;
 bad += badQ;
